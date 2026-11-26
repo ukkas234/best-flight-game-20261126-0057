@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARUNIKA SKIES — Nusantara Flight</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="game"></div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="hud-top-left" class="panel">
+    <div class="row"><span class="label">SPD</span><span id="hud-speed">0</span><span class="unit">kt</span></div>
+    <div class="row"><span class="label">ALT</span><span id="hud-alt">0</span><span class="unit">m</span></div>
+    <div class="row"><span class="label">HDG</span><span id="hud-hdg">090&deg;</span></div>
+    <div class="row"><span class="label">V/S</span><span id="hud-vs">0</span><span class="unit">m/s</span></div>
+  </div>
+  <div id="compass" class="panel"><div id="compass-strip"></div><div id="compass-needle">&#9650;</div></div>
+  <div id="hud-top-right" class="panel">
+    <div class="row"><span class="label">SCORE</span><span id="hud-score">0</span></div>
+    <div class="row"><span class="label">TIME</span><span id="hud-time">00:00</span></div>
+    <div class="row"><span class="label">FUEL</span><span id="fuel-bar"><span id="fuel-fill"></span></span><span id="hud-fuel">100%</span></div>
+    <div class="row"><span class="label">THR</span><span id="thr-bar"><span id="thr-fill"></span></span><span id="hud-thr">0%</span></div>
+    <div class="row"><span class="label">DMG</span><span id="dmg-bar"><span id="dmg-fill"></span></span><span id="hud-dmg">0%</span></div>
+  </div>
+  <div id="horizon-wrap" class="panel"><canvas id="horizon" width="140" height="140"></canvas><div class="cap">ATTITUDE</div></div>
+  <div id="minimap-wrap" class="panel"><canvas id="minimap" width="150" height="150"></canvas><div class="cap">NUSANTARA &middot; ARUNIKA</div></div>
+  <div id="missions" class="panel">
+    <div class="m-title">MISSION &mdash; SORTIE 01</div>
+    <div id="mission-list"></div>
+  </div>
+  <div id="message"></div>
+  <div id="warn"></div>
+  <div id="reticle">+</div>
+  <div id="controls-hint">W/S throttle &middot; &uarr;/&darr; pitch &middot; &larr;/&rarr; bank &middot; Q/E rudder &middot; C camera &middot; P pause &middot; R reset</div>
+</div>
+
+<!-- Cockpit dashboard (cockpit camera only) -->
+<div id="cockpit" class="hidden">
+  <div id="dash">
+    <div class="gauge"><canvas id="gauge-speed" width="110" height="110"></canvas><div class="g-label">AIRSPEED kt</div></div>
+    <div class="gauge"><canvas id="gauge-alt" width="110" height="110"></canvas><div class="g-label">ALTITUDE m</div></div>
+    <div class="gauge"><canvas id="gauge-hdg" width="110" height="110"></canvas><div class="g-label">HEADING</div></div>
+    <div class="gauge small"><div class="g-big" id="cockpit-fuel">100%</div><div class="g-label">FUEL</div></div>
+    <div class="gauge small"><div class="g-big" id="cockpit-score">0</div><div class="g-label">SCORE</div></div>
+  </div>
+  <div id="canopy"></div>
+</div>
+
+<!-- Title / menu -->
+<div id="menu">
+  <div id="menu-card">
+    <div id="menu-kicker">MAKE.FUN &middot; BEST FLIGHT GAME</div>
+    <h1>ARUNIKA<br>SKIES</h1>
+    <div id="menu-sub">Terbang di atas kepulauan Nusantara. Tembus cincin emas,<br>singgahi tiga pulau, lalu mendarat mulus di Runway 09.</div>
+    <div id="menu-missions">
+      <div><span class="m-dot gold"></span> RING RUN &mdash; 6 golden rings</div>
+      <div><span class="m-dot teal"></span> ISLAND HOP &mdash; 3 beacons</div>
+      <div><span class="m-dot white"></span> LANDING &mdash; Runway 09, Pulau Arunika</div>
+    </div>
+    <button id="btn-fly">✈ &nbsp;TAKE OFF</button>
+    <div id="menu-controls">W/S throttle &middot; Arrows pitch &amp; bank &middot; Q/E rudder &middot; C camera (chase / cockpit) &middot; P pause &middot; R reset &middot; M sound</div>
+    <div id="menu-foot">Awan, laut, dan pulau dibuat prosedural &middot; 100% original &middot; no network</div>
+  </div>
+</div>
+
+<!-- Pause / end screens -->
+<div id="overlay" class="hidden"><div id="overlay-card"><h2 id="overlay-title"></h2><div id="overlay-body"></div><button id="overlay-btn">FLY AGAIN</button></div></div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/terrain.js"></script>
+<script src="js/aircraft.js"></script>
+<script src="js/missions.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

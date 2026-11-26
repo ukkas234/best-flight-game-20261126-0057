@@ -1,0 +1,81 @@
+/* ARUNIKA SKIES — HUD + menu styling. One style, dusk-amber instruments on deep sea blue. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0b2239; }
+body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf4ff; }
+#game, #game canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+.panel { position: fixed; background: rgba(6, 24, 44, 0.72); border: 1px solid rgba(255, 190, 80, 0.45);
+  border-radius: 8px; padding: 8px 10px; backdrop-filter: blur(2px); z-index: 5; }
+.label { color: #ffbe50; font-size: 11px; letter-spacing: 2px; width: 38px; display: inline-block; }
+.unit { color: #9fc6e8; font-size: 11px; margin-left: 3px; }
+.row { font-size: 20px; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.row span:nth-child(2) { color: #fff; }
+#hud-top-left { top: 14px; left: 14px; min-width: 168px; }
+#hud-top-right { top: 14px; right: 14px; min-width: 210px; text-align: right; }
+#hud-top-right .label { width: 52px; }
+#fuel-bar, #thr-bar, #dmg-bar { display: inline-block; width: 86px; height: 9px; background: #12324f;
+  border: 1px solid #2b5878; border-radius: 5px; overflow: hidden; vertical-align: middle; margin: 0 6px; }
+#fuel-fill, #thr-fill, #dmg-fill { display: block; height: 100%; width: 100%; }
+#fuel-fill { background: #37d67a; } #thr-fill { background: #ffbe50; } #dmg-fill { background: #ff5a4e; width: 0%; }
+#compass { top: 14px; left: 50%; transform: translateX(-50%); width: 300px; height: 34px; overflow: hidden;
+  padding: 0; text-align: center; }
+#compass-strip { white-space: nowrap; font-size: 15px; letter-spacing: 6px; line-height: 32px; color: #cfe6f7;
+  font-weight: 600; font-variant-numeric: tabular-nums; }
+#compass-needle { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); color: #ffbe50; font-size: 13px; }
+#horizon-wrap { left: 14px; bottom: 14px; padding: 6px; text-align: center; }
+#horizon { border-radius: 50%; border: 2px solid rgba(255,190,80,.6); display: block; }
+.cap { font-size: 10px; letter-spacing: 2px; color: #9fc6e8; margin-top: 4px; }
+#minimap-wrap { right: 14px; bottom: 14px; padding: 6px; text-align: center; }
+#minimap { border-radius: 6px; display: block; }
+#missions { left: 14px; top: 168px; min-width: 250px; }
+.m-title { color: #ffbe50; font-size: 12px; letter-spacing: 2px; font-weight: 700; margin-bottom: 6px; }
+.m-item { font-size: 14px; line-height: 1.7; color: #cfe6f7; }
+.m-item.done { color: #37d67a; text-decoration: line-through; }
+.m-item.active { color: #fff; font-weight: 700; }
+.m-item .m-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; }
+.m-dot.gold { background: #ffbe50; } .m-dot.teal { background: #37d6c8; } .m-dot.white { background: #fff; }
+#message { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: 800;
+  letter-spacing: 3px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.8); z-index: 6; text-align: center; }
+#warn { position: fixed; top: 32%; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 800;
+  letter-spacing: 3px; color: #ff5a4e; text-shadow: 0 2px 10px rgba(0,0,0,.9); z-index: 6; }
+#reticle { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); font-size: 22px;
+  color: rgba(255,255,255,.75); text-shadow: 0 0 6px #000; z-index: 4; }
+#controls-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px;
+  color: rgba(234,244,255,.75); text-shadow: 0 1px 4px #000; z-index: 5; white-space: nowrap; }
+/* Cockpit dashboard */
+#cockpit { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
+#canopy { position: absolute; inset: 0; background:
+  radial-gradient(ellipse 120% 90% at 50% 0%, rgba(120,190,255,.10), rgba(0,0,0,0) 55%),
+  linear-gradient(to top, rgba(4,12,24,.55), rgba(4,12,24,0) 26%); }
+#dash { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); display: flex; gap: 14px;
+  align-items: flex-end; background: linear-gradient(to top, #10161d 55%, rgba(16,22,29,.85));
+  border-top: 3px solid #2b3a48; border-left: 3px solid #2b3a48; border-right: 3px solid #2b3a48;
+  border-radius: 18px 18px 0 0; padding: 14px 26px 10px; box-shadow: 0 -6px 30px rgba(0,0,0,.55); }
+.gauge { text-align: center; }
+.gauge canvas { border-radius: 50%; background: radial-gradient(circle at 50% 42%, #1d2f42, #0a1420 78%);
+  border: 2px solid #4a5a68; box-shadow: inset 0 0 18px rgba(255,190,80,.25); }
+.g-label { font-size: 10px; letter-spacing: 2px; color: #ffbe50; margin-top: 3px; }
+.g-big { font-size: 30px; font-weight: 800; color: #eaf4ff; line-height: 110px; width: 110px; height: 110px;
+  border-radius: 50%; background: radial-gradient(circle at 50% 42%, #1d2f42, #0a1420 78%);
+  border: 2px solid #4a5a68; }
+/* Menu + overlay */
+#menu { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(160deg, rgba(6,24,44,.88), rgba(6,24,44,.55) 55%, rgba(120,60,10,.35)); }
+#menu-card { text-align: center; max-width: 620px; padding: 30px; }
+#menu-kicker { color: #ffbe50; letter-spacing: 4px; font-size: 13px; font-weight: 700; }
+#menu-card h1 { font-size: 84px; line-height: .95; letter-spacing: 6px; margin: 12px 0;
+  text-shadow: 0 4px 30px rgba(0,0,0,.6); }
+#menu-sub { font-size: 17px; line-height: 1.5; color: #d7e9f7; }
+#menu-missions { margin: 22px auto 6px; display: inline-block; text-align: left; font-size: 15px; line-height: 2; }
+#btn-fly, #overlay-btn { margin-top: 20px; font-size: 20px; font-weight: 800; letter-spacing: 3px;
+  color: #1a1206; background: linear-gradient(180deg, #ffd97a, #ff9e2c); border: none; border-radius: 10px;
+  padding: 14px 44px; cursor: pointer; box-shadow: 0 6px 24px rgba(255,158,44,.45); }
+#btn-fly:hover, #overlay-btn:hover { filter: brightness(1.08); }
+#menu-controls { margin-top: 18px; font-size: 13px; color: #9fc6e8; }
+#menu-foot { margin-top: 8px; font-size: 12px; color: rgba(234,244,255,.55); }
+#overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 14, 26, .72); }
+#overlay-card { text-align: center; background: rgba(6,24,44,.92); border: 1px solid rgba(255,190,80,.5);
+  border-radius: 14px; padding: 34px 48px; max-width: 560px; }
+#overlay-card h2 { font-size: 40px; letter-spacing: 3px; margin-bottom: 10px; }
+#overlay-body { font-size: 16px; line-height: 1.65; color: #d7e9f7; white-space: pre-line; }
