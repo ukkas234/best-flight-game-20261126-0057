@@ -1,4 +1,4 @@
-/* ARUNIKA SKIES — HUD + menu styling. One style, dusk-amber instruments on deep sea blue. */
+/* ARUNIKA SKIES v2 — HUD + menu styling. One style, dusk-amber instruments on deep sea blue. */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: #0b2239; }
 body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf4ff; }
@@ -27,13 +27,15 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
 .cap { font-size: 10px; letter-spacing: 2px; color: #9fc6e8; margin-top: 4px; }
 #minimap-wrap { right: 14px; bottom: 14px; padding: 6px; text-align: center; }
 #minimap { border-radius: 6px; display: block; }
-#missions { left: 14px; top: 168px; min-width: 250px; }
+#missions { left: 14px; top: 168px; min-width: 250px; max-height: 46vh; overflow-y: auto; }
 .m-title { color: #ffbe50; font-size: 12px; letter-spacing: 2px; font-weight: 700; margin-bottom: 6px; }
 .m-item { font-size: 14px; line-height: 1.7; color: #cfe6f7; }
 .m-item.done { color: #37d67a; text-decoration: line-through; }
 .m-item.active { color: #fff; font-weight: 700; }
 .m-item .m-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; }
 .m-dot.gold { background: #ffbe50; } .m-dot.teal { background: #37d6c8; } .m-dot.white { background: #fff; }
+.m-dot.blue { background: #9fb4ff; } .m-dot.orange { background: #ff7a2c; } .m-dot.red { background: #ff5a4e; }
+.m-dot.violet { background: #c084fc; }
 #message { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: 800;
   letter-spacing: 3px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.8); z-index: 6; text-align: center; }
 #warn { position: fixed; top: 32%; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 800;
@@ -42,6 +44,23 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
   color: rgba(255,255,255,.75); text-shadow: 0 0 6px #000; z-index: 4; }
 #controls-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px;
   color: rgba(234,244,255,.75); text-shadow: 0 1px 4px #000; z-index: 5; white-space: nowrap; }
+/* Cinematic vignette: subtle darkening at the frame edges, zero GPU cost.
+   Sits under the HUD (z-index 2) and above the canvas. */
+#vignette { position: fixed; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(20,8,2,0.38) 100%); }
+/* Lightning flash (full-screen, JS-driven opacity) */
+#flash { position: fixed; inset: 0; background: #eaf4ff; opacity: 0; pointer-events: none; z-index: 8;
+  transition: opacity 0.12s linear; }
+/* Off-screen target arrow / on-screen target marker */
+#target-arrow { position: fixed; z-index: 6; font-size: 30px; color: #ffbe50; pointer-events: none;
+  text-shadow: 0 0 10px rgba(0,0,0,.9), 0 0 3px #000; line-height: 1; }
+#target-arrow.on-target { font-size: 18px; color: #ffd97a; }
+/* Phase banner */
+#phase-banner { position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 6;
+  text-align: center; pointer-events: none; }
+#phase-banner .pb-title { font-size: 40px; font-weight: 800; letter-spacing: 5px; color: #fff;
+  text-shadow: 0 2px 18px rgba(0,0,0,.85); }
+#phase-banner .pb-sub { font-size: 16px; color: #ffd97a; text-shadow: 0 1px 8px rgba(0,0,0,.9); margin-top: 4px; }
 /* Cockpit dashboard */
 #cockpit { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
 #canopy { position: absolute; inset: 0; background:
@@ -61,17 +80,39 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
 /* Menu + overlay */
 #menu { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
   background: linear-gradient(160deg, rgba(6,24,44,.88), rgba(6,24,44,.55) 55%, rgba(120,60,10,.35)); }
-#menu-card { text-align: center; max-width: 620px; padding: 30px; }
+#menu-card { text-align: center; max-width: 640px; padding: 26px; }
 #menu-kicker { color: #ffbe50; letter-spacing: 4px; font-size: 13px; font-weight: 700; }
 #menu-card h1 { font-size: 84px; line-height: .95; letter-spacing: 6px; margin: 12px 0;
   text-shadow: 0 4px 30px rgba(0,0,0,.6); }
 #menu-sub { font-size: 17px; line-height: 1.5; color: #d7e9f7; }
-#menu-missions { margin: 22px auto 6px; display: inline-block; text-align: left; font-size: 15px; line-height: 2; }
-#btn-fly, #overlay-btn { margin-top: 20px; font-size: 20px; font-weight: 800; letter-spacing: 3px;
+#menu-missions { margin: 20px auto 4px; display: inline-block; text-align: left; font-size: 15px; line-height: 2; }
+#menu-buttons { display: flex; gap: 14px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+#btn-fly, #overlay-btn { font-size: 20px; font-weight: 800; letter-spacing: 3px;
   color: #1a1206; background: linear-gradient(180deg, #ffd97a, #ff9e2c); border: none; border-radius: 10px;
   padding: 14px 44px; cursor: pointer; box-shadow: 0 6px 24px rgba(255,158,44,.45); }
 #btn-fly:hover, #overlay-btn:hover { filter: brightness(1.08); }
-#menu-controls { margin-top: 18px; font-size: 13px; color: #9fc6e8; }
+#btn-free { font-size: 20px; font-weight: 800; letter-spacing: 3px; color: #eaf4ff;
+  background: rgba(6,24,44,.6); border: 2px solid rgba(255,190,80,.7); border-radius: 10px;
+  padding: 12px 34px; cursor: pointer; }
+#btn-free:hover { background: rgba(255,190,80,.18); }
+#menu-best { margin-top: 16px; font-size: 14px; font-weight: 700; letter-spacing: 2px; color: #ffd97a; }
+/* Contract board: 6 contracts + rewards + best medal, and the pilot rank. */
+#contract-board { margin: 18px auto 0; max-width: 560px; text-align: left;
+  background: rgba(10,18,32,0.55); border: 1px solid rgba(255,217,122,0.35);
+  border-radius: 10px; padding: 12px 16px; }
+#contract-title { font-size: 12px; font-weight: 800; letter-spacing: 3px; color: #ffd97a; margin-bottom: 8px; }
+.contract-row { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.9; color: #eaf4ff; }
+.contract-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.contract-dot.dot-rings { background: #ffbe50; } .contract-dot.dot-beacons { background: #37d6c8; }
+.contract-dot.dot-storm { background: #9fb4ff; } .contract-dot.dot-drop { background: #ff7a2c; }
+.contract-dot.dot-canyon { background: #c084fc; }
+.contract-dot.dot-volcano { background: #ff5a4e; } .contract-dot.dot-landing { background: #fff; }
+.contract-name { font-weight: 800; letter-spacing: 1px; width: 128px; flex: none; }
+.contract-task { flex: 1; color: rgba(234,244,255,0.8); }
+.contract-reward { color: #ffd97a; font-weight: 700; width: 74px; text-align: right; flex: none; }
+.contract-medal { width: 22px; text-align: center; flex: none; }
+#menu-rank { margin-top: 10px; font-size: 13px; font-weight: 800; letter-spacing: 2px; color: #9fd8ff; }
+#menu-controls { margin-top: 14px; font-size: 13px; color: #9fc6e8; }
 #menu-foot { margin-top: 8px; font-size: 12px; color: rgba(234,244,255,.55); }
 #overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
   background: rgba(4, 14, 26, .72); }

@@ -1,11 +1,13 @@
 /* hud.js — every instrument: HUD numbers, compass strip, artificial horizon,
-   minimap, cockpit gauges, mission checklist, flash messages, warnings. */
+   minimap, cockpit gauges, mission checklist, flash messages, warnings,
+   off-screen target arrow, phase banner. */
 (function () {
   'use strict';
   const T = window.ARUNIKA.terrain;
 
   const $ = (id) => document.getElementById(id);
   let msgTimer = null;
+  let bannerTimer = null;
 
   function showMessage(text, ms) {
     const el = $('message');
@@ -15,6 +17,23 @@
   }
   function showWarn(text) { $('warn').textContent = text; }
   function clearWarn() { $('warn').textContent = ''; }
+
+  // Big phase banner across the top of the screen for a few seconds.
+  function showPhaseBanner(title, sub) {
+    const el = $('phase-banner');
+    if (!el) return;
+    el.innerHTML = '';
+    const t = document.createElement('div');
+    t.className = 'pb-title';
+    t.textContent = title;
+    const s = document.createElement('div');
+    s.className = 'pb-sub';
+    s.textContent = sub || '';
+    el.appendChild(t); el.appendChild(s);
+    el.classList.remove('hidden');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
 
   function headingDeg(yaw) {
     // Forward is (-sin yaw, -cos yaw) in (x, z); north is -Z, east is +X,
@@ -60,23 +79,29 @@
     ctx.fillStyle = '#0d3a5c'; ctx.fillRect(0, 0, w, h);
     // Islands.
     for (const isl of T.ISLANDS) {
-      ctx.fillStyle = '#2f7a3d';
+      ctx.fillStyle = isl.name === 'Pulau Api' ? '#8a4a2a' : '#2f7a3d';
       ctx.beginPath();
       ctx.arc((isl.x + 1800) * S, (isl.z + 1800) * S, isl.r * S, 0, Math.PI * 2);
       ctx.fill();
     }
+    // Storm cell.
+    ctx.fillStyle = 'rgba(120,130,160,0.8)';
+    ctx.beginPath();
+    ctx.arc((T.STORM.x + 1800) * S, (T.STORM.z + 1800) * S, T.STORM.r * S, 0, Math.PI * 2);
+    ctx.fill();
     // Runway.
     ctx.fillStyle = '#f5f5f5';
     ctx.fillRect((T.RUNWAY.x - T.RUNWAY.len / 2 + 1800) * S, (T.RUNWAY.z + 1800) * S - 2, T.RUNWAY.len * S, 4);
-    // Next ring / beacon target.
+    // Drop zone.
+    ctx.strokeStyle = '#ff7a2c'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc((T.DROP_ZONE.x + 1800) * S, (T.DROP_ZONE.z + 1800) * S, 5, 0, Math.PI * 2); ctx.stroke();
+    // Next target.
     const phase = window.ARUNIKA.missions.missionPhase(m);
-    let tx = null, ty = null, col = '#ffbe50';
-    if (phase === 'rings') { const r = window.ARUNIKA.missions.nextRingTarget(m); if (r) { tx = r.x; ty = r.z; } }
-    else if (phase === 'beacons') { const b = window.ARUNIKA.missions.nextBeaconTarget(m); if (b) { tx = b.x; ty = b.z; col = '#37d6c8'; } }
-    else { tx = T.RUNWAY.x; ty = T.RUNWAY.z; col = '#ffffff'; }
-    if (tx !== null) {
+    const tgt = window.ARUNIKA.missions.nextTarget(m);
+    if (tgt) {
+      const col = phase === 'storm' ? '#9fb4ff' : phase === 'canyon' ? '#c084fc' : phase === 'volcano' ? '#ff7a4d' : phase === 'drop' ? '#ff7a2c' : phase === 'beacons' ? '#37d6c8' : '#ffbe50';
       ctx.strokeStyle = col; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc((tx + 1800) * S, (ty + 1800) * S, 7, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc((tgt.x + 1800) * S, (tgt.z + 1800) * S, 7, 0, Math.PI * 2); ctx.stroke();
     }
     // Plane: white triangle rotated by heading.
     const px = (f.pos.x + 1800) * S, py = (f.pos.z + 1800) * S;
@@ -129,6 +154,43 @@
     return out;
   }
 
+  // Off-screen target arrow: a chevron pinned to the viewport edge, rotated
+  // toward the next objective, with its distance. When the target is on
+  // screen it becomes a small diamond marker sitting on the target itself.
+  const _v = (typeof THREE !== 'undefined') ? new THREE.Vector3() : null;
+  function updateTargetArrow(camera, target) {
+    const el = $('target-arrow');
+    if (!el || !camera || !target || !_v) { if (el) el.classList.add('hidden'); return; }
+    _v.set(target.x, target.y, target.z).project(camera);
+    const W = window.innerWidth, H = window.innerHeight;
+    const behind = _v.z > 1;
+    let sx = (_v.x * 0.5 + 0.5) * W;
+    let sy = (-_v.y * 0.5 + 0.5) * H;
+    let onScreen = !behind && sx > 60 && sx < W - 60 && sy > 60 && sy < H - 60;
+    el.classList.remove('hidden');
+    if (onScreen) {
+      el.style.left = sx + 'px';
+      el.style.top = sy + 'px';
+      el.style.transform = 'translate(-50%,-50%) rotate(45deg)';
+      el.classList.add('on-target');
+    } else {
+      // Clamp to the viewport edge, flip when behind the camera.
+      let dx = sx - W / 2, dy = sy - H / 2;
+      if (behind) { dx = -dx; dy = -dy; }
+      const ang = Math.atan2(dy, dx);
+      const rx = W / 2 - 46, ry = H / 2 - 46;
+      const k = Math.min(rx / Math.abs(Math.cos(ang) || 1e-6), ry / Math.abs(Math.sin(ang) || 1e-6));
+      const ex = W / 2 + Math.cos(ang) * k, ey = H / 2 + Math.sin(ang) * k;
+      el.style.left = ex + 'px';
+      el.style.top = ey + 'px';
+      el.style.transform = 'translate(-50%,-50%) rotate(' + (ang * 180 / Math.PI + 45) + 'deg)';
+      el.classList.remove('on-target');
+    }
+    const dist = target.dist != null ? Math.round(target.dist) + 'm' : '';
+    el.textContent = onScreen ? '◆' : '➤';
+    el.title = (target.label || '') + (dist ? ' · ' + dist : '');
+  }
+
   function updateHUD(f, m) {
     const knots = Math.round(f.speed * 1.944);
     const alt = Math.max(0, Math.round(f.pos.y - T.groundHeight(f.pos.x, f.pos.z)));
@@ -140,6 +202,13 @@
     $('hud-vs').textContent = (f.vspeed >= 0 ? '+' : '') + f.vspeed.toFixed(1);
     $('hud-score').textContent = m.score;
     $('hud-time').textContent = window.ARUNIKA.missions.formatTime(m.time);
+    // Steady sea breeze from the flight model (m/s -> kt, arrow = where it blows to).
+    const w = window.ARUNIKA.aircraft.WIND;
+    const wKt = Math.round(Math.hypot(w.x, w.z) * 1.944);
+    const wAng = Math.atan2(-w.z, w.x); // screen angle: +x east, -z north
+    const arrows = ['→', '↗', '↑', '↖', '←', '↙', '↓', '↘'];
+    const wArrow = arrows[Math.round(((wAng * 180 / Math.PI) + 360) / 45) % 8];
+    $('hud-wind').textContent = wKt + ' kt ' + wArrow;
     $('hud-fuel').textContent = Math.round(f.fuel) + '%';
     $('fuel-fill').style.width = f.fuel + '%';
     $('fuel-fill').style.background = f.fuel < 20 ? '#ff5a4e' : '#37d67a';
@@ -150,13 +219,17 @@
     $('compass-strip').textContent = compassStrip(hdg);
     drawHorizon(f);
     drawMinimap(f, m);
-    // Cockpit gauges.
+    // Cockpit gauges: 7 instruments (airspeed, altitude, heading, RPM,
+    // fuel, score, G load) — the glass dashboard.
     if (!$('cockpit').classList.contains('hidden')) {
       drawGauge('gauge-speed', knots, 180, 6, 'kt');
       drawGauge('gauge-alt', altMsl, 600, 6, 'm');
-      drawGauge('gauge-hdg', hdg, 360, 12, 'deg');
+      drawGauge('gauge-hdg', hdg, 360, 6, 'deg');
+      drawGauge('gauge-rpm', 800 + f.throttle * 1800, 3000, 6, 'rpm');
       $('cockpit-fuel').textContent = Math.round(f.fuel) + '%';
       $('cockpit-score').textContent = m.score;
+      const gLoad = Math.min(3, 1 / Math.cos(Math.min(1.2, Math.abs(f.roll))));
+      $('cockpit-g').textContent = gLoad.toFixed(1) + ' G';
     }
     // Warnings.
     if (f.crashed) showWarn('CRASHED');
@@ -174,5 +247,5 @@
     return { knots, alt, hdg };
   }
 
-  window.ARUNIKA.hud = { updateHUD, showMessage, showWarn, headingDeg };
+  window.ARUNIKA.hud = { updateHUD, showMessage, showWarn, showPhaseBanner, updateTargetArrow, headingDeg };
 })();

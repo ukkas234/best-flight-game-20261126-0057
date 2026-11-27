@@ -1,5 +1,7 @@
-/* main.js — wires it all together: scene, cameras (chase / cockpit), input,
-   game loop, autopilot for screenshot modes, menu / pause / end screens. */
+/* main.js — ARUNIKA SKIES v2: wires it all together. Scene, cameras
+   (chase / cockpit), input, game loop, autopilot for every phase, storm
+   turbulence + lightning, supply-drop crate, wingtip trails, menu / pause /
+   end screens with medals, free flight, screenshot poses, FPS fallback. */
 (function () {
   'use strict';
   const T = window.ARUNIKA.terrain;
@@ -10,42 +12,79 @@
 
   const params = new URLSearchParams(location.search);
   const SHOT = params.get('shot'); // cover | cockpit | runway | islands (screenshot mode)
-  const AUTOPILOT = !!SHOT;
+  const AUTO = params.get('auto') === '1'; // autopilot without a shot pose
+  const AUTOPILOT = !!SHOT || AUTO;
+  // fast-forward: ?ff=N runs N sim substeps per frame (headless testing only)
+  const FFN = params.get('ff') ? (parseInt(params.get('ff'), 10) || 4) : 1;
+  const FREE_PARAM = params.get('mode') === 'free';
 
   // --- renderer / scene ----------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Golden hour needs filmic tone mapping: warm highlights roll off
+  // instead of clipping, and the low sun keeps its colour.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
   document.getElementById('game').appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 8000);
-  T.buildSky(scene);
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 9000);
+  const sky = T.buildSky(scene);
   T.buildTerrain(scene);
   T.buildRunway(scene);
   const ringsGroup = T.buildRings(scene);
+  const stormGroup = T.buildStormGates(scene);
+  const canyonGroup = T.buildCanyonGates(scene);
+  const volcanoGroup = T.buildVolcanoGates(scene);
   const beaconsGroup = T.buildBeacons(scene);
+  T.buildDropZone(scene);
   T.buildClouds(scene);
+  T.buildVegetation(scene);
+  T.buildVillage(scene);
+  T.buildCity(scene);
+  T.buildLighthouse(scene);
+  T.buildVolcanoFx(scene);
+  T.buildBirds(scene);
 
   const plane = A.buildAircraft(scene);
   let flight = A.createFlight();
   let missions = M.createMissions();
 
   // Per-ring materials so passed rings turn green and the next one pulses.
-  const ringMeshes = [];
-  ringsGroup.children.forEach((ring) => {
-    ring.material = ring.material.clone();
-    ringMeshes.push(ring);
+  [ringsGroup, stormGroup, canyonGroup, volcanoGroup].forEach((g) => {
+    g.children.forEach((ring) => { ring.material = ring.material.clone(); });
   });
+
+  // Supply crate (hidden until dropped).
+  const crateGroup = new THREE.Group();
+  crateGroup.name = 'crate';
+  const crateBox = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2, 2.6),
+    new THREE.MeshStandardMaterial({ color: 0xff7a2c, metalness: 0.2, roughness: 0.6 }));
+  crateBox.castShadow = true;
+  crateGroup.add(crateBox);
+  const chute = new THREE.Mesh(new THREE.ConeGeometry(4.2, 2.6, 10, 1, true),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+  chute.position.y = 4.6;
+  crateGroup.add(chute);
+  crateGroup.visible = false;
+  scene.add(crateGroup);
 
   // --- state ----------------------------------------------------------------
   let camMode = SHOT === 'cockpit' ? 'cockpit' : 'chase';
   let paused = false;
   let flying = false;
+  let freeFlight = FREE_PARAM;
   let camOrbit = { x: 0, y: 0 };
   let camPos = new THREE.Vector3(0, 40, 60);
   const keys = {};
   const input = { pitch: 0, roll: 0, rudder: 0, throttleDelta: 0, brake: false };
+  let lastPhase = 'rings';
+  let landingFinal = false; // latched once the landing is committed (see autopilot)
+  let nextFlash = 6;
+  let fpsAccum = 0, fpsFrames = 0, fpsChecked = false, shadowsOff = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -53,53 +92,129 @@
     camMode = mode;
     const cockpit = mode === 'cockpit';
     $('cockpit').classList.toggle('hidden', !cockpit);
-    // The plane stays visible in cockpit view: the nose and spinning prop
-    // in frame are what make it a cockpit, not a floating camera. Only the
-    // canopy glass hides, so it never fills the lens; the blades fade to a
-    // blur, as a spinning prop reads in real life.
     plane.group.visible = true;
     const canopy = plane.group.getObjectByName('canopy');
     if (canopy) canopy.visible = !cockpit;
     if (plane.bladeMat) plane.bladeMat.opacity = cockpit ? 0.15 : 1;
+    if (plane.discMat) plane.discMat.opacity = cockpit ? 0.30 : 1;
+    // In cockpit view the prop sits 3 m ahead of the lens and reads as a
+    // grey band across the windscreen: hide it outright, the nose carries it.
+    if (plane.prop) plane.prop.visible = !cockpit;
     $('reticle').style.display = cockpit ? 'none' : 'block';
+    // The bottom-centre hint would overlap the cockpit gauge labels.
+    $('controls-hint').style.display = cockpit ? 'none' : 'block';
   }
 
-  function startFlying() {
+  function startFlying(free) {
     AU.init(); AU.resume();
+    freeFlight = !!free;
     $('menu').classList.add('hidden');
     $('overlay').classList.add('hidden');
     $('hud').classList.remove('hidden');
     flying = true;
-    missions.started = true;
     paused = false;
-    HUD.showMessage('TAKE OFF — FULL THROTTLE (W)', 2600);
+    landingFinal = false;
+    if (freeFlight) {
+      missions.started = false;
+      $('missions').classList.add('hidden');
+      HUD.showMessage('FREE FLIGHT — EXPLORE NUSANTARA', 2600);
+      HUD.showPhaseBanner('FREE FLIGHT', 'No missions. No fuel burn. Just fly.');
+    } else {
+      missions.started = true;
+      missions.phaseStart = 0;
+      $('missions').classList.remove('hidden');
+      HUD.showMessage('TAKE OFF — FULL THROTTLE (W)', 2600);
+      HUD.showPhaseBanner('SORTIE 01 — RING RUN', '6 golden rings, then the beacons, the storm, the drop, the volcano, and home.');
+    }
   }
 
   function resetFlight(keepMenu) {
     flight = A.createFlight();
     missions = M.createMissions();
-    missions.started = true;
+    missions.started = !freeFlight;
+    missions.phaseStart = 0;
+    lastPhase = 'rings';
+    landingFinal = false;
+    crateGroup.visible = false;
     flying = true;
     paused = false;
     $('overlay').classList.add('hidden');
     $('hud').classList.remove('hidden');
     if (!keepMenu) $('menu').classList.add('hidden');
-    HUD.showMessage('RESET — RUNWAY 09, PULAU ARUNIKA', 2000);
+    HUD.showMessage(freeFlight ? 'FREE FLIGHT — RESET' : 'RESET — RUNWAY 09, PULAU ARUNIKA', 2000);
+  }
+
+  function medalEmoji(medal) {
+    return medal === 'gold' ? '🥇' : medal === 'silver' ? '🥈' : '🥉';
+  }
+
+  // --- progression: best medals persist, contract board shows them ---------
+  const MEDAL_ORDER = { gold: 3, silver: 2, bronze: 1 };
+  function loadMedals() {
+    try { return JSON.parse(localStorage.getItem('arunika-medals') || '{}'); } catch (e) { return {}; }
+  }
+  function saveMedals() {
+    const best = loadMedals();
+    for (const k in missions.medals) {
+      const m = missions.medals[k];
+      if (m && (!best[k] || MEDAL_ORDER[m] > MEDAL_ORDER[best[k]])) best[k] = m;
+    }
+    try { localStorage.setItem('arunika-medals', JSON.stringify(best)); } catch (e) { /* private mode */ }
+    return best;
+  }
+  const CONTRACTS = [
+    { key: 'rings',   name: 'RING RUN',       task: '6 golden rings',            reward: '+600' },
+    { key: 'beacons', name: 'ISLAND HOP',     task: '3 island beacons',          reward: '+450' },
+    { key: 'storm',   name: 'STORM RUN',      task: '4 gates in the storm cell', reward: '+480' },
+    { key: 'canyon',  name: 'CANYON RUN',     task: '4 low gates + refuel ring', reward: '+520' },
+    { key: 'drop',    name: 'SUPPLY DROP',    task: '1 crate on Pulau Hijau',    reward: 'up to +300' },
+    { key: 'volcano', name: 'VOLCANO SURVEY', task: '3 gates around the crater', reward: '+450' },
+    { key: 'landing', name: 'LANDING',        task: 'Soft touchdown, Runway 09', reward: '+500' },
+  ];
+  function renderContractBoard() {
+    const rows = $('contract-rows');
+    if (!rows) return;
+    const best = loadMedals();
+    rows.innerHTML = CONTRACTS.map((c) =>
+      '<div class="contract-row"><span class="contract-dot dot-' + c.key + '"></span>' +
+      '<span class="contract-name">' + c.name + '</span>' +
+      '<span class="contract-task">' + c.task + '</span>' +
+      '<span class="contract-reward">' + c.reward + '</span>' +
+      '<span class="contract-medal">' + (best[c.key] ? medalEmoji(best[c.key]) : '—') + '</span></div>'
+    ).join('');
+    const rank = M.pilotRank(M.medalPoints(best));
+    const rankEl = $('menu-rank');
+    if (rankEl) {
+      rankEl.textContent = 'PILOT RANK — ' + rank.name + ' · ' + rank.points + '/21 medal points' +
+        (rank.next ? ' · next: ' + rank.next.name + ' at ' + rank.next.at : ' · TOP RANK');
+    }
   }
 
   function endScreen(win) {
     flying = false;
+    saveMedals();
     const t = $('overlay-title'), b = $('overlay-body');
     if (win) {
+      const rows = ['rings', 'beacons', 'storm', 'canyon', 'drop', 'volcano', 'landing']
+        .map((p) => medalEmoji(missions.medals[p] || 'bronze') + ' ' + M.phaseLabel(p) + (p === 'drop' && missions.dropResult ? ' — ' + missions.dropResult.dist + 'm off, +' + missions.dropResult.score : ''))
+        .join('\n');
       t.textContent = '✈ SORTIE COMPLETE';
-      b.textContent = 'Rings 6/6 · Beacons 3/3 · Landed on Runway 09\n' +
-        'Time ' + M.formatTime(missions.time) + '  ·  Fuel left ' + Math.round(flight.fuel) + '%\n' +
+      b.textContent = rows + '\n—\nTime ' + M.formatTime(missions.time) + '  ·  Fuel left ' + Math.round(flight.fuel) + '%\n' +
         'FINAL SCORE  ' + missions.score;
+      const best = Number(localStorage.getItem('arunika-best') || 0);
+      if (missions.score > best) {
+        localStorage.setItem('arunika-best', String(missions.score));
+        b.textContent += '\n★ NEW BEST SCORE ★';
+      } else {
+        b.textContent += '\nBest: ' + best;
+      }
+      const rank = M.pilotRank(M.medalPoints(loadMedals()));
+      b.textContent += '\nPilot rank: ' + rank.name + ' (' + rank.points + '/21 medal points)';
       AU.winFanfare();
     } else {
       t.textContent = '💥 CRASHED';
       b.textContent = 'The sortie ends here — but Arunika still waits.\n' +
-        'Score ' + missions.score + '  ·  Rings ' + missions.ringsPassed + '/6\n' +
+        'Score ' + missions.score + '  ·  Phase: ' + M.phaseLabel(M.missionPhase(missions)) + '\n' +
         'Tip: keep speed above 35 kt on approach, flare gently, land on the strip.';
       AU.crashSound();
     }
@@ -111,27 +226,50 @@
   function applyShotPose() {
     missions.started = true;
     flying = true;
+    landingFinal = false;
     $('menu').classList.add('hidden');
     $('hud').classList.remove('hidden');
     if (SHOT === 'cover') {
-      flight.pos.set(180, 78, 30); flight.yaw = -Math.PI / 2 + 0.12; flight.throttle = 0.62; flight.speed = 52;
+      // Volcano survey, pulled back and high: gate 1 ahead, the smoking
+      // crater and its lava rim beyond it, sea and sky in frame.
+      // Cover: high over the sea west of Pulau Api, volcano + crater +
+      // lava ring + smoke ahead, sun glow to the east, islands at the edge.
+      // Pulled back from v2c so the flank no longer fills the frame.
+      missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
+      missions.stormPassed = 4; missions.canyonPassed = 4; missions.dropDone = true;
+      flight.pos.set(-1180, 260, -880); flight.yaw = 2.36; flight.throttle = 0.6; flight.speed = 50;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
     } else if (SHOT === 'cockpit') {
-      // Already lined up on ring 2: yaw atan2(-dx, dz) toward (620, 85, -260).
-      flight.pos.set(430, 88, -150); flight.yaw = -2.09; flight.throttle = 0.6; flight.speed = 50;
+      // Already lined up on ring 2: yaw atan2(-dx, -dz) toward (620, 85, -260).
+      flight.pos.set(430, 88, -150); flight.yaw = -1.05; flight.throttle = 0.6; flight.speed = 50;
       flight.airborne = true; flight.onGround = false;
       setCamMode('cockpit');
     } else if (SHOT === 'runway') {
       // Short final for Runway 09: 220 m out, 30 m up, on the centreline.
+      missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
+      missions.stormPassed = 4; missions.canyonPassed = 4; missions.dropDone = true; missions.volcanoPassed = 3;
       flight.pos.set(-260, 30, 90); flight.yaw = -Math.PI / 2; flight.throttle = 0.38; flight.speed = 34;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
     } else if (SHOT === 'islands') {
-      flight.pos.set(-150, 230, 650); flight.yaw = -Math.PI / 2 - 0.5; flight.throttle = 0.55; flight.speed = 48;
+      // High over the sea, heading for Pulau Hijau: island, trees, foam
+      // ring and drop-zone smoke ahead, storm cell far to the left.
+      missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
+      flight.pos.set(240, 170, 650); flight.yaw = Math.PI; flight.throttle = 0.55; flight.speed = 48;
+      flight.airborne = true; flight.onGround = false;
+      setCamMode('chase');
+    } else if (SHOT === 'city') {
+      // Low over Kota Arunika at golden hour, heading west into the
+      // skyline: towers with lit windows, streets, harbour, and the
+      // volcano smoking on the horizon behind the city.
+      missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
+      missions.stormPassed = 4; missions.canyonPassed = 0;
+      flight.pos.set(620, 72, 40); flight.yaw = Math.PI / 2; flight.throttle = 0.55; flight.speed = 48;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
     }
+    missions.phaseStart = 0;
   }
 
   // --- input -----------------------------------------------------------------
@@ -141,6 +279,13 @@
     AU.init(); AU.resume();
     if (e.key.toLowerCase() === 'c') setCamMode(camMode === 'chase' ? 'cockpit' : 'chase');
     if (e.key.toLowerCase() === 'm') AU.toggleMute();
+    if (e.key === ' ' && flying && !freeFlight && M.missionPhase(missions) === 'drop') {
+      if (M.dropCrate(missions, flight)) {
+        crateGroup.visible = true;
+        HUD.showMessage('CRATE AWAY — WATCH IT FALL', 1800);
+        AU.dropWhistle();
+      }
+    }
     if (e.key.toLowerCase() === 'r' && flying) resetFlight();
     if (e.key.toLowerCase() === 'p' && flying) {
       paused = !paused;
@@ -151,7 +296,8 @@
     }
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-  $('btn-fly').addEventListener('click', startFlying);
+  $('btn-fly').addEventListener('click', () => startFlying(false));
+  $('btn-free').addEventListener('click', () => startFlying(true));
   $('overlay-btn').addEventListener('click', () => {
     if (paused) { paused = false; $('overlay').classList.add('hidden'); return; }
     resetFlight();
@@ -187,18 +333,14 @@
     if (keys[' ']) input.brake = true;
   }
 
-  // Simple autopilot for screenshot mode: steer to the next ring / runway.
-  function autopilot(dt) {
-    const phase = M.missionPhase(missions);
-    let tx, ty, tz;
-    if (SHOT === 'runway') { // short final: aim at the threshold, hold 14 m
-      tx = T.RUNWAY.x - 120; ty = 14; tz = T.RUNWAY.z;
-    } else if (phase === 'rings') { const r = M.nextRingTarget(missions); tx = r.x; ty = r.y; tz = r.z; }
-    else if (phase === 'beacons') { const b = M.nextBeaconTarget(missions); tx = b.x; ty = T.groundHeight(b.x, b.z) + 45; tz = b.z; }
-    else { tx = T.RUNWAY.x + 100; ty = 30; tz = T.RUNWAY.z; }
+  // Steer toward a world target (shared by autopilot phases).
+  // fwd = (-sin yaw, -cos yaw), so the yaw that points at (dx, dz) is
+  // atan2(-dx, -dz) — atan2(-dx, dz) mirrors the target across the Z axis
+  // and the plane flies away from every north/south target (found by the
+  // headless sortie test: the plane ended up at z=1942, score 0).
+  function steerTo(tx, ty, tz, dt) {
     const dx = tx - flight.pos.x, dz = tz - flight.pos.z;
-    // Forward is (-sin yaw, -cos yaw) in (x, z): yaw toward target is atan2(-dx, dz).
-    const wantYaw = Math.atan2(-dx, dz);
+    const wantYaw = Math.atan2(-dx, -dz);
     let dyaw = wantYaw - flight.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
@@ -208,10 +350,94 @@
     input.rudder = 0; input.brake = false;
   }
 
+  // Autopilot for screenshot mode and for the ?ff test: steer to the next
+  // objective of whatever phase the sortie is in, and drop the crate itself.
+  function autopilot(dt) {
+    const phase = M.missionPhase(missions);
+    if (phase === 'rings') { const r = M.nextRingTarget(missions); steerTo(r.x, r.y, r.z, dt); }
+    else if (phase === 'beacons') { const b = M.nextBeaconTarget(missions); steerTo(b.x, T.groundHeight(b.x, b.z) + 45, b.z, dt); }
+    else if (phase === 'storm') { const g = M.nextStormTarget(missions); steerTo(g.x, g.y, g.z, dt); }
+    else if (phase === 'canyon') {
+      const g = M.nextCanyonTarget(missions); steerTo(g.x, g.y, g.z, dt);
+      // Slow for the tight gates: 41 m/s turns tighter than 55 m/s.
+      input.throttleDelta = flight.throttle > 0.48 ? -0.4 * dt : flight.throttle < 0.42 ? 0.3 * dt : 0;
+    }
+    else if (phase === 'drop') {
+      const dz = T.DROP_ZONE;
+      const gy = T.groundHeight(dz.x, dz.z);
+      steerTo(dz.x, gy + 110, dz.z, dt);
+      const hd = Math.hypot(flight.pos.x - dz.x, flight.pos.z - dz.z);
+      if (hd < 12 && !missions.crate) {
+        if (M.dropCrate(missions, flight)) { crateGroup.visible = true; AU.dropWhistle(); }
+      }
+    }
+    else if (phase === 'volcano') { const g = M.nextVolcanoTarget(missions); steerTo(g.x, g.y, g.z, dt); }
+    else { // landing: staged descent — stay high over the hills west of the
+      // airfield, sink only on short final. (Diving to 14 m from 1 km out
+      // flew the plane into the rising terrain — headless test, t=344 s.)
+      // Once the wheels are down, STOP flying: throttle closed, brake on,
+      // roll straight — otherwise the autopilot re-applies throttle past
+      // the threshold, takes off again and flies into the hillside
+      // (headless test, t=365 s). The final is LATCHED and gated on lateral
+      // alignment: a plane 151 m out at 13 m used to climb back to 28 m,
+      // U-turn over the hills and crash. Now the final only engages when
+      // lined up with the strip (|z-90| < 40) and below 45 m, and it aims
+      // at the FAR end of the strip so the approach runs along the centreline.
+      if (flight.onGround && !flight.airborne) {
+        input.throttleDelta = flight.throttle > 0 ? -0.6 * dt : 0;
+        input.pitch = 0; input.roll = 0; input.rudder = 0; input.brake = true;
+        return;
+      }
+      const tdX = -60, tdZ = T.RUNWAY.z; // touchdown zone: west third of the
+      // strip, so the rollout ends on it. Final descends with a strong
+      // flare gain — the old 0.02 gain sank too slowly and the plane
+      // touched down past the east end (headless test, t=390 s).
+      const dTd = Math.hypot(flight.pos.x - tdX, flight.pos.z - tdZ);
+      const latErr = Math.abs(flight.pos.z - tdZ);
+      if (!landingFinal && dTd < 300 && latErr < 40 && flight.pos.y < 45) landingFinal = true;
+      if (landingFinal) {
+        steerTo(tdX, 10.5, tdZ, dt);
+        input.pitch = Math.max(-0.4, Math.min(0.1, (10.5 - flight.pos.y) * 0.05));
+        input.throttleDelta = flight.throttle > 0.26 ? -0.4 * dt : 0;
+      } else if (dTd > 600) {
+        // Far leg: hold at least terrain + 30 m — the straight line home
+        // from Pulau Api crosses the crater rim (ground ~110 m).
+        steerTo(T.RUNWAY.x - 120, Math.max(60, T.groundHeight(flight.pos.x, flight.pos.z) + 30), tdZ, dt);
+      } else {
+        steerTo(tdX, 40, tdZ, dt);
+      }
+    }
+  }
+
+  // --- storm: turbulence + lightning -----------------------------------------
+  function inStorm() {
+    const dx = flight.pos.x - T.STORM.x, dz = flight.pos.z - T.STORM.z;
+    return Math.hypot(dx, dz) < T.STORM.r + 60;
+  }
+  function stormFx(dt, t) {
+    if (!inStorm()) return;
+    // Turbulence: shake the commanded pitch/roll a little.
+    const amp = AUTOPILOT ? 0.25 : 0.45;
+    input.pitch += Math.sin(t * 11.3) * 0.22 * amp;
+    input.roll += Math.sin(t * 9.1 + 2) * 0.28 * amp;
+    // Lightning every few seconds while inside the cell.
+    nextFlash -= dt;
+    if (nextFlash <= 0) {
+      nextFlash = 3 + Math.random() * 5;
+      const flash = $('flash');
+      flash.style.opacity = '0.55';
+      setTimeout(() => { flash.style.opacity = '0'; }, 120);
+      setTimeout(() => { flash.style.opacity = '0.3'; }, 260);
+      setTimeout(() => { flash.style.opacity = '0'; }, 420);
+      AU.thunder();
+    }
+  }
+
   // --- loop ------------------------------------------------------------------
   const clock = new THREE.Clock();
   let frameDt = 0.016;
   let elapsed = 0;
+  let frameCount = 0;
 
   function updateCamera(dt) {
     const f = flight;
@@ -235,10 +461,10 @@
       const ground = T.groundHeight(targetPos.x, targetPos.z) + 3;
       if (targetPos.y < ground) targetPos.y = ground;
       lookAt = f.pos.clone().addScaledVector(fwd, 24);
-      // Screenshot mode: snap the camera into place at once so the first
-      // frames already frame the plane (headless runs only a few frames).
+      // Framerate-independent follow (skill: gamedev-camera): the same
+      // t = 1 - exp(-k*dt) at any frame rate, not a fixed per-frame lerp.
       if (AUTOPILOT) camPos.copy(targetPos);
-      else camPos.lerp(targetPos, Math.min(1, dt * 5));
+      else camPos.lerp(targetPos, 1 - Math.exp(-5 * dt));
     }
     camera.position.copy(camPos);
     camera.up.set(0, 1, 0);
@@ -246,8 +472,8 @@
     camera.rotateZ(f.roll * 0.22); // slight roll with the plane, never fights the pilot
   }
 
-  function updateRingVisuals(t) {
-    ringMeshes.forEach((ring, i) => {
+  function updateGateVisuals(t) {
+    ringsGroup.children.forEach((ring, i) => {
       if (i < missions.ringsPassed) {
         ring.material.color.setHex(0x37d67a);
         ring.material.emissive.setHex(0x0a5a2a);
@@ -262,51 +488,165 @@
         ring.scale.setScalar(1);
       }
     });
+    const pulse = (group, passed, base, emiss) => {
+      group.children.forEach((ring, i) => {
+        if (i < passed) {
+          ring.material.color.setHex(0x37d67a);
+          ring.material.emissive.setHex(0x0a5a2a);
+          ring.scale.setScalar(1);
+        } else if (i === passed) {
+          ring.material.color.setHex(base);
+          ring.material.emissive.setHex(emiss);
+          ring.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
+        } else {
+          ring.material.color.setHex(base);
+          ring.material.emissive.setHex(emiss);
+          ring.scale.setScalar(1);
+        }
+      });
+    };
+    pulse(stormGroup, missions.stormPassed, 0x9fb4ff, 0x2233aa);
+    pulse(volcanoGroup, missions.volcanoPassed, 0xff7a4d, 0xaa2200);
+    // Canyon gates pulse like the others; the refuel ring hides once taken.
+    canyonGroup.userData.gates.forEach((ring, i) => {
+      if (i < missions.canyonPassed) {
+        ring.material.color.setHex(0x37d67a);
+        ring.material.emissive.setHex(0x0a5a2a);
+        ring.scale.setScalar(1);
+      } else if (i === missions.canyonPassed) {
+        ring.material.color.setHex(0xc084fc);
+        ring.material.emissive.setHex(0x7a2fd0);
+        ring.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
+      } else {
+        ring.material.color.setHex(0xc084fc);
+        ring.material.emissive.setHex(0x7a2fd0);
+        ring.scale.setScalar(1);
+      }
+    });
+    const refuel = canyonGroup.userData.refuel;
+    if (refuel) {
+      refuel.visible = !missions.refuelTaken;
+      if (refuel.visible) refuel.scale.setScalar(1 + Math.sin(t * 3) * 0.08);
+    }
     beaconsGroup.children.forEach((beam, i) => {
       const bi = Math.floor(i / 2);
       beam.visible = !missions.beaconsVisited[bi];
     });
   }
 
+  function stepSim(dt) {
+    if (AUTOPILOT) autopilot(dt); else readKeys();
+    stormFx(dt, elapsed);
+    const fev = {};
+    A.stepFlight(flight, input, dt, fev);
+    const mevs = M.stepMissions(missions, flight, dt);
+    if (fev.takeoff) HUD.showMessage('AIRBORNE — GEAR UP, ENJOY ARUNIKA', 2200);
+    if (fev.touchdown) { HUD.showMessage('TOUCHDOWN', 1600); AU.thud(); }
+    if (fev.bounce) { HUD.showMessage('HARD TOUCHDOWN — DAMAGE +25%', 2000); AU.thud(); }
+    if (mevs.includes('ring')) { HUD.showMessage('RING ' + missions.ringsPassed + '/6  +100', 1400); AU.chime(); }
+    if (mevs.includes('ringsDone')) { HUD.showPhaseBanner('ISLAND HOP', 'Three beacons — Pulau Ombak, Senja, Hijau. Fuel +15%.'); AU.medalFanfare(); }
+    if (mevs.includes('beacon')) { HUD.showMessage('BEACON REACHED  +150', 1600); AU.chime(); }
+    if (mevs.includes('beaconsDone')) { HUD.showPhaseBanner('STORM RUN', 'Four gates through the storm cell. Expect turbulence and lightning. Fuel +15%.'); AU.medalFanfare(); }
+    if (mevs.includes('stormGate')) { HUD.showMessage('STORM GATE ' + missions.stormPassed + '/4  +120', 1400); AU.chime(); }
+    if (mevs.includes('stormDone')) { HUD.showPhaseBanner('CANYON RUN', 'Four LOW gates through the strait — thread the green refuel ring for +25% fuel. Fuel +15%.'); AU.medalFanfare(); }
+    if (mevs.includes('canyonGate')) { HUD.showMessage('CANYON GATE ' + missions.canyonPassed + '/4  +130', 1400); AU.chime(); }
+    if (mevs.includes('refuel')) { HUD.showMessage('⛽ REFUEL RING — FUEL +25%', 2200); AU.chime(); }
+    if (mevs.includes('canyonDone')) { HUD.showPhaseBanner('SUPPLY DROP', 'Over Pulau Hijau — press SPACE above the orange smoke. Fuel +15%.'); AU.medalFanfare(); }
+    if (mevs.includes('dropLanded')) {
+      HUD.showMessage('SUPPLIES DOWN — ' + missions.dropResult.dist + 'm OFF, +' + missions.dropResult.score, 2600);
+      HUD.showPhaseBanner('VOLCANO SURVEY', 'Three gates around the crater of Pulau Api. Fuel +15%.');
+      AU.medalFanfare();
+    }
+    if (mevs.includes('volcanoGate')) { HUD.showMessage('SURVEY GATE ' + missions.volcanoPassed + '/3  +150', 1400); AU.chime(); }
+    if (mevs.includes('volcanoDone')) { HUD.showPhaseBanner('FINAL — LANDING', 'Line up for Runway 09, Pulau Arunika. Fuel +15%.'); AU.medalFanfare(); }
+    if (mevs.includes('win')) endScreen(true);
+    if (mevs.includes('crash') || fev.crash) endScreen(false);
+    A.applyToMesh(flight, plane);
+    AU.setFlight(flight.throttle, flight.speed, flight.airborne);
+    // Phase change banner (covers medal events too).
+    const ph = M.missionPhase(missions);
+    if (ph !== lastPhase && !missions.finished) lastPhase = ph;
+  }
+
   function animate() {
     requestAnimationFrame(animate);
     frameDt = Math.min(clock.getDelta(), 0.05);
     elapsed += frameDt;
-    if (paused) { renderer.render(scene, camera); return; }
-    if (flying && !missions.finished) {
-      if (AUTOPILOT) autopilot(frameDt); else readKeys();
-      const fev = {};
-      A.stepFlight(flight, input, frameDt, fev);
-      const mevs = M.stepMissions(missions, flight, frameDt);
-      if (fev.takeoff) HUD.showMessage('AIRBORNE — GEAR UP, ENJOY ARUNIKA', 2200);
-      if (fev.touchdown) { HUD.showMessage('TOUCHDOWN', 1600); AU.thud(); }
-      if (fev.bounce) { HUD.showMessage('HARD TOUCHDOWN — DAMAGE +25%', 2000); AU.thud(); }
-      if (mevs.includes('ring')) { HUD.showMessage('RING ' + missions.ringsPassed + '/6  +100', 1400); AU.chime(); }
-      if (mevs.includes('ringsDone')) HUD.showMessage('RING RUN COMPLETE — NOW THE BEACONS', 2600);
-      if (mevs.includes('beacon')) { HUD.showMessage('BEACON REACHED  +150', 1600); AU.chime(); }
-      if (mevs.includes('beaconsDone')) HUD.showMessage('ALL BEACONS — LINE UP FOR RUNWAY 09', 2800);
-      if (mevs.includes('win')) endScreen(true);
-      if (mevs.includes('crash') || fev.crash) endScreen(false);
-      A.applyToMesh(flight, plane);
-      AU.setFlight(flight.throttle, flight.speed, flight.airborne);
-    } else {
-      // Idle on the menu: slow orbit around the parked plane.
-      if (!flying) {
-        const a = elapsed * 0.08;
-        camera.position.set(flight.pos.x + Math.sin(a) * 26, flight.pos.y + 9, flight.pos.z + Math.cos(a) * 26);
-        camera.lookAt(flight.pos.x, flight.pos.y + 1, flight.pos.z);
-        plane.prop.rotation.z += 0.02;
+    frameCount++;
+    // FPS fallback: if the machine struggles, drop shadows once.
+    if (!fpsChecked) {
+      fpsAccum += frameDt; fpsFrames++;
+      if (fpsFrames > 240) {
+        fpsChecked = true;
+        const avgFps = fpsFrames / fpsAccum;
+        if (avgFps < 22 && !shadowsOff) {
+          shadowsOff = true;
+          renderer.shadowMap.enabled = false;
+          if (sky.sun) sky.sun.castShadow = false;
+          scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+          console.log('[arunika] low fps (' + avgFps.toFixed(1) + ') — shadows off');
+        }
       }
     }
+    if (paused) { renderer.render(scene, camera); return; }
+    if (flying && !missions.finished) {
+      for (let s = 0; s < FFN; s++) stepSim(frameDt);
+      // Crate visuals follow the mission state.
+      if (missions.crate) {
+        crateGroup.visible = true;
+        crateGroup.position.set(missions.crate.x, missions.crate.y, missions.crate.z);
+        crateGroup.rotation.y += frameDt * 1.5;
+        chute.visible = !missions.crateLanded;
+      }
+    } else if (!flying) {
+      // Idle on the menu: slow orbit around the parked plane.
+      const a = elapsed * 0.08;
+      camera.position.set(flight.pos.x + Math.sin(a) * 26, flight.pos.y + 9, flight.pos.z + Math.cos(a) * 26);
+      camera.lookAt(flight.pos.x, flight.pos.y + 1, flight.pos.z);
+      plane.prop.rotation.z += 0.02;
+    }
+    // Wingtip trails + strobe blink.
+    A.updateTrails(plane, plane.trails, frameDt, flying && flight.airborne);
+    const strobeOn = Math.sin(elapsed * 6) > 0.55;
+    plane.strobes.forEach((st) => { st.material.opacity = strobeOn ? 1 : 0.12; });
+    // Free flight never burns fuel.
+    if (freeFlight) flight.fuel = 100;
+    T.updateWorld(frameDt, elapsed, flight.pos);
     updateCamera(frameDt);
-    updateRingVisuals(elapsed);
+    updateGateVisuals(elapsed);
     HUD.updateHUD(flight, missions);
+    if (flying && !freeFlight && !missions.finished) {
+      const tgt = M.nextTarget(missions);
+      if (tgt) {
+        tgt.dist = Math.hypot(flight.pos.x - tgt.x, flight.pos.y - tgt.y, flight.pos.z - tgt.z);
+        HUD.updateTargetArrow(camera, tgt);
+      }
+    } else {
+      HUD.updateTargetArrow(camera, null);
+    }
+    // Headless-test hook: progress in the title, readable via --dump-dom.
+    if (frameCount % 10 === 0) {
+      document.title = 'ARUNIKA score=' + missions.score + ' phase=' + (freeFlight ? 'free' : M.missionPhase(missions)) +
+        ' rings=' + missions.ringsPassed + ' beacons=' + missions.beaconsVisited.filter(Boolean).length +
+        ' storm=' + missions.stormPassed + ' drop=' + (missions.dropDone ? 1 : 0) +
+        ' volcano=' + missions.volcanoPassed + ' finished=' + (missions.finished ? missions.result : 'no');
+    }
     renderer.render(scene, camera);
   }
 
   // --- boot ------------------------------------------------------------------
+  // Best score + contract board on the menu.
+  renderContractBoard();
+  const bestEl = $('menu-best');
+  if (bestEl) {
+    const best = Number(localStorage.getItem('arunika-best') || 0);
+    bestEl.textContent = best > 0 ? 'BEST SCORE — ' + best : 'No flights logged yet — set the first best score.';
+  }
   setCamMode(camMode);
   A.applyToMesh(flight, plane);
   if (SHOT) applyShotPose();
+  else if (FREE_PARAM) { /* menu stays; FREE FLIGHT starts from the button */ }
+  // Headless test hook: start the sortie with no click.
+  if (params.get('autostart') === '1') setTimeout(() => startFlying(false), 300);
   animate();
 })();

@@ -1,5 +1,6 @@
 /* audio.js — all sound is synthesised with WebAudio: engine hum, wind,
-   ring chime, touchdown thud, crash. No audio files, no network. */
+   ring chime, touchdown thud, crash, thunder, drop whistle, fanfares.
+   No audio files, no network. */
 (function () {
   'use strict';
 
@@ -79,6 +80,43 @@
       setTimeout(() => this.blip(38, 1.1, 'sawtooth', 0.45), 120);
     },
     winFanfare() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.blip(f, 0.55, 'triangle', 0.3), i * 140)); },
+    medalFanfare() { [784, 988, 1175].forEach((f, i) => setTimeout(() => this.blip(f, 0.4, 'triangle', 0.26), i * 110)); },
+
+    thunder() {
+      if (!this.started || this.muted) return;
+      try {
+        const t = this.ctx.currentTime;
+        const len = this.ctx.sampleRate * 1.6;
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass'; lp.frequency.value = 220;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.6, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
+        src.connect(lp); lp.connect(g); g.connect(this.master);
+        src.start(t);
+      } catch (e) { /* silent */ }
+    },
+
+    dropWhistle() {
+      if (!this.started || this.muted) return;
+      try {
+        const t = this.ctx.currentTime;
+        const o = this.ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(1400, t);
+        o.frequency.exponentialRampToValueAtTime(500, t + 1.1);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.22, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+        o.connect(g); g.connect(this.master);
+        o.start(t); o.stop(t + 1.2);
+      } catch (e) { /* silent */ }
+    },
 
     toggleMute() {
       this.muted = !this.muted;

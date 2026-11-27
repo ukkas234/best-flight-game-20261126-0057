@@ -8,6 +8,9 @@
 </head>
 <body>
 <div id="game"></div>
+<div id="vignette"></div>
+<div id="flash"></div>
+<div id="target-arrow" class="hidden">➤</div>
 
 <!-- HUD -->
 <div id="hud" class="hidden">
@@ -16,6 +19,7 @@
     <div class="row"><span class="label">ALT</span><span id="hud-alt">0</span><span class="unit">m</span></div>
     <div class="row"><span class="label">HDG</span><span id="hud-hdg">090&deg;</span></div>
     <div class="row"><span class="label">V/S</span><span id="hud-vs">0</span><span class="unit">m/s</span></div>
+    <div class="row"><span class="label">WIND</span><span id="hud-wind">6 kt ↗</span></div>
   </div>
   <div id="compass" class="panel"><div id="compass-strip"></div><div id="compass-needle">&#9650;</div></div>
   <div id="hud-top-right" class="panel">
@@ -31,10 +35,11 @@
     <div class="m-title">MISSION &mdash; SORTIE 01</div>
     <div id="mission-list"></div>
   </div>
+  <div id="phase-banner" class="hidden"></div>
   <div id="message"></div>
   <div id="warn"></div>
   <div id="reticle">+</div>
-  <div id="controls-hint">W/S throttle &middot; &uarr;/&darr; pitch &middot; &larr;/&rarr; bank &middot; Q/E rudder &middot; C camera &middot; P pause &middot; R reset</div>
+  <div id="controls-hint">W/S throttle &middot; &uarr;/&darr; pitch &middot; &larr;/&rarr; bank &middot; Q/E rudder &middot; SPACE drop &middot; C camera &middot; P pause &middot; R reset</div>
 </div>
 
 <!-- Cockpit dashboard (cockpit camera only) -->
@@ -43,8 +48,10 @@
     <div class="gauge"><canvas id="gauge-speed" width="110" height="110"></canvas><div class="g-label">AIRSPEED kt</div></div>
     <div class="gauge"><canvas id="gauge-alt" width="110" height="110"></canvas><div class="g-label">ALTITUDE m</div></div>
     <div class="gauge"><canvas id="gauge-hdg" width="110" height="110"></canvas><div class="g-label">HEADING</div></div>
+    <div class="gauge"><canvas id="gauge-rpm" width="110" height="110"></canvas><div class="g-label">ENGINE RPM</div></div>
     <div class="gauge small"><div class="g-big" id="cockpit-fuel">100%</div><div class="g-label">FUEL</div></div>
     <div class="gauge small"><div class="g-big" id="cockpit-score">0</div><div class="g-label">SCORE</div></div>
+    <div class="gauge small"><div class="g-big" id="cockpit-g">1.0 G</div><div class="g-label">G LOAD</div></div>
   </div>
   <div id="canopy"></div>
 </div>
@@ -54,15 +61,29 @@
   <div id="menu-card">
     <div id="menu-kicker">MAKE.FUN &middot; BEST FLIGHT GAME</div>
     <h1>ARUNIKA<br>SKIES</h1>
-    <div id="menu-sub">Terbang di atas kepulauan Nusantara. Tembus cincin emas,<br>singgahi tiga pulau, lalu mendarat mulus di Runway 09.</div>
+    <div id="menu-sub">Terbang di atas kepulauan Nusantara. Tembus cincin emas, singgahi tiga pulau,
+    terobos badai, susuri ngarai rendah, jatuhkan perbekalan, survei gunung berapi — lalu mendarat mulus di Runway 09.</div>
     <div id="menu-missions">
       <div><span class="m-dot gold"></span> RING RUN &mdash; 6 golden rings</div>
       <div><span class="m-dot teal"></span> ISLAND HOP &mdash; 3 beacons</div>
+      <div><span class="m-dot blue"></span> STORM RUN &mdash; 4 gates through the storm</div>
+      <div><span class="m-dot violet"></span> CANYON RUN &mdash; 4 low gates + refuel ring</div>
+      <div><span class="m-dot orange"></span> SUPPLY DROP &mdash; crate on Pulau Hijau</div>
+      <div><span class="m-dot red"></span> VOLCANO SURVEY &mdash; 3 gates at Pulau Api</div>
       <div><span class="m-dot white"></span> LANDING &mdash; Runway 09, Pulau Arunika</div>
     </div>
-    <button id="btn-fly">✈ &nbsp;TAKE OFF</button>
-    <div id="menu-controls">W/S throttle &middot; Arrows pitch &amp; bank &middot; Q/E rudder &middot; C camera (chase / cockpit) &middot; P pause &middot; R reset &middot; M sound</div>
-    <div id="menu-foot">Awan, laut, dan pulau dibuat prosedural &middot; 100% original &middot; no network</div>
+    <div id="contract-board">
+      <div id="contract-title">CONTRACT BOARD &mdash; BEST MEDALS</div>
+      <div id="contract-rows"></div>
+      <div id="menu-rank">PILOT RANK — CADET · 0/18 medal points</div>
+    </div>
+    <div id="menu-buttons">
+      <button id="btn-fly">✈ &nbsp;FLY THE SORTIE</button>
+      <button id="btn-free">FREE FLIGHT</button>
+    </div>
+    <div id="menu-best">No flights logged yet — set the first best score.</div>
+    <div id="menu-controls">W/S throttle &middot; Arrows pitch &amp; bank &middot; Q/E rudder &middot; SPACE drop crate &middot; C camera (chase / cockpit) &middot; P pause &middot; R reset &middot; M sound</div>
+    <div id="menu-foot">9 pulau, kota Arunika, mercusuar, ngarai, gunung berapi, desa nelayan, hutan, badai &amp; petir — golden hour, semua prosedural &middot; 100% original &middot; no network</div>
   </div>
 </div>
 
