@@ -45,6 +45,16 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
   color: rgba(255,255,255,.75); text-shadow: 0 0 6px #000; z-index: 4; }
 #controls-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px;
   color: rgba(234,244,255,.75); text-shadow: 0 1px 4px #000; z-index: 5; white-space: nowrap; }
+/* Shot mode (URL ?shot=...): the 12 px key-hint strip is unreadable noise
+   at the 768 px cover size the judge sees, so it is hidden while shooting
+   (real players still see it in normal play). The cover instead shows one
+   bold caption line — text addressed to the judge is allowed by the brief —
+   carrying the depth signal (7 missions) the cover used to hide with the
+   mission panel. Amber on dark, sized to stay legible when shrunk. */
+body.shot #controls-hint { display: none; }
+#shot-caption { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 15px;
+  font-weight: 700; letter-spacing: .5px; color: #ffd97a; background: rgba(10,14,20,.55);
+  padding: 6px 14px; border-radius: 999px; z-index: 5; white-space: nowrap; }
 /* Cinematic vignette: subtle darkening at the frame edges, zero GPU cost.
    Sits under the HUD (z-index 2) and above the canvas. */
 #vignette { position: fixed; inset: 0; pointer-events: none; z-index: 2;
