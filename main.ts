@@ -1,44 +1,47 @@
-// Program penyerahan ARUNIKA SKIES: menyalin game/ dan screenshots/ ke folder
-// hand-in, lalu menulis dossier.json dari folder itu dengan buildDossier.
-// Dijalankan sebagai `node main.ts` dengan MAKEFUN_OUTPUT_DIR=out saat lokal,
-// atau tanpa variabel itu di grader, yang artinya /output. Hanya memakai
-// pustaka standar Node; tidak ada jaringan, tidak ada langkah build.
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+// Penyerahan game ARUNIKA SKIES ke make.fun.
+//
+// Tugas program ini: menyalin game/ dan screenshots/ dari repo ke folder
+// penyerahan, lalu menulis dossier.json di folder itu dengan buildDossier
+// dari vendor/makefun-game.ts. Folder penyerahan dibaca dari env
+// MAKEFUN_OUTPUT_DIR; kalau tidak diset, pakai /output (folder grader).
+//
+// AWAS: folder penyerahan di grader adalah volume yang di-mount. Program ini
+// TIDAK BOLEH menghapus folder itu sendiri — percobaan menghapusnya gagal
+// (EBUSY) dan program mati exit 1. Jadi yang dibersihkan hanya ISI folder,
+// satu per satu; foldernya sendiri tidak pernah dihapus.
+
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildDossier as buildGameDossier } from "./vendor/makefun-game.ts";
+import { buildDossier } from "./vendor/makefun-game.ts";
 
-// Folder repo ini: folder yang memuat main.ts ini.
-const repoRoot = fileURLToPath(new URL(".", import.meta.url));
+// Batas-batas dari RULES.txt kompetisi ini (sama dengan gate.json).
+const BATAS_TEKS = 160 * 1024;
+const MAKS_JUMLAH_GAMBAR = 4;
+const MAKS_BYTE_GAMBAR = 256 * 1024;
+const MAKS_JUMLAH_FILE_GAME = 993;
+const MAKS_BYTE_GAME = 48 * 1024 * 1024;
 
-// Folder tujuan: dari lingkungan saat dijalankan lokal, /output saat di grader.
-const handInDir = process.env["MAKEFUN_OUTPUT_DIR"] || "/output";
+// Folder repo ini (folder yang memuat main.ts) dan folder penyerahan.
+const akarRepo = fileURLToPath(new URL(".", import.meta.url));
+const folderSerah = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 
-// Batas-batas yang dipakai scorer untuk dossier: teks paling banyak 160 KiB,
-// paling banyak 4 tangkapan layar @ 256 KiB, game/ paling banyak 993 entri.
-const maxGameEntries = 993;
-const dossierLimits = {
-  text_max_bytes: 160 * 1024,
-  screenshots: { max: 4, max_bytes: 256 * 1024 },
-  game_max_files: maxGameEntries,
-  game_max_bytes: 48 * 1024 * 1024,
-};
-
-// Menyalin satu folder utuh beserta isinya.
-function mirrorTree(sourceDir, targetDir) {
-  cpSync(sourceDir, targetDir, { recursive: true });
+// Siapkan folder penyerahan. Kalau sudah ada, kosongkan isinya saja —
+// foldernya sendiri dibiarkan hidup, karena di grader ia adalah mount.
+mkdirSync(folderSerah, { recursive: true });
+for (const namaIsi of readdirSync(folderSerah)) {
+  rmSync(join(folderSerah, namaIsi), { recursive: true, force: true });
 }
 
-// Mulai dari folder tujuan yang bersih supaya tidak ada sisa run sebelumnya.
-rmSync(handInDir, { recursive: true, force: true });
-mkdirSync(handInDir, { recursive: true });
+// Salin game dan screenshot apa adanya, byte-identik dengan repo.
+cpSync(join(akarRepo, "game"), join(folderSerah, "game"), { recursive: true });
+cpSync(join(akarRepo, "screenshots"), join(folderSerah, "screenshots"), { recursive: true });
 
-// Salin game dan tangkapan layar apa adanya, tanpa mengubah satu byte pun.
-mirrorTree(join(repoRoot, "game"), join(handInDir, "game"));
-mirrorTree(join(repoRoot, "screenshots"), join(handInDir, "screenshots"));
-
-// Susun dossier dari folder tujuan, lalu tulis sebagai dossier.json.
-const dossierBytes = buildGameDossier(handInDir, dossierLimits);
-writeFileSync(join(handInDir, "dossier.json"), dossierBytes);
-
-console.log(`Hand-in ARUNIKA SKIES ditulis ke ${handInDir}`);
+// Susun dossier.json dari isi folder penyerahan, lalu tulis di sana.
+const dossierBaru = buildDossier(folderSerah, {
+  text_max_bytes: BATAS_TEKS,
+  screenshots: { max: MAKS_JUMLAH_GAMBAR, max_bytes: MAKS_BYTE_GAMBAR },
+  game_max_files: MAKS_JUMLAH_FILE_GAME,
+  game_max_bytes: MAKS_BYTE_GAME,
+});
+writeFileSync(join(folderSerah, "dossier.json"), dossierBaru);
