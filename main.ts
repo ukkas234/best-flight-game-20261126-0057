@@ -1,37 +1,44 @@
-// ARUNIKA SKIES — make.fun hand-in program (Node 22, standard library only).
-//
-// The entry is the static game in game/ plus the screenshots in screenshots/.
-// This program copies both into /output and writes /output/dossier.json with
-// the vendored make.fun library, so the gate and the judge read exactly the
-// files the repository holds. Outside the grader, MAKEFUN_OUTPUT_DIR stands
-// in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Program penyerahan ARUNIKA SKIES: menyalin game/ dan screenshots/ ke folder
+// hand-in, lalu menulis dossier.json dari folder itu dengan buildDossier.
+// Dijalankan sebagai `node main.ts` dengan MAKEFUN_OUTPUT_DIR=out saat lokal,
+// atau tanpa variabel itu di grader, yang artinya /output. Hanya memakai
+// pustaka standar Node; tidak ada jaringan, tidak ada langkah build.
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildDossier as buildGameDossier } from "./vendor/makefun-game.ts";
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+// Folder repo ini: folder yang memuat main.ts ini.
+const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// Folder tujuan: dari lingkungan saat dijalankan lokal, /output saat di grader.
+const handInDir = process.env["MAKEFUN_OUTPUT_DIR"] || "/output";
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+// Batas-batas yang dipakai scorer untuk dossier: teks paling banyak 160 KiB,
+// paling banyak 4 tangkapan layar @ 256 KiB, game/ paling banyak 993 entri.
+const maxGameEntries = 993;
+const dossierLimits = {
+  text_max_bytes: 160 * 1024,
+  screenshots: { max: 4, max_bytes: 256 * 1024 },
+  game_max_files: maxGameEntries,
+  game_max_bytes: 48 * 1024 * 1024,
+};
+
+// Menyalin satu folder utuh beserta isinya.
+function mirrorTree(sourceDir, targetDir) {
+  cpSync(sourceDir, targetDir, { recursive: true });
 }
 
-// Caps mirror the scorer's gate so a hand-in the scorer would refuse is
-// refused here first: at most 4 screenshots, each at most 256 KiB; game/ at
-// most 993 files and 48 MiB in all; dossier text capped at 160 KiB.
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
+// Mulai dari folder tujuan yang bersih supaya tidak ada sisa run sebelumnya.
+rmSync(handInDir, { recursive: true, force: true });
+mkdirSync(handInDir, { recursive: true });
+
+// Salin game dan tangkapan layar apa adanya, tanpa mengubah satu byte pun.
+mirrorTree(join(repoRoot, "game"), join(handInDir, "game"));
+mirrorTree(join(repoRoot, "screenshots"), join(handInDir, "screenshots"));
+
+// Susun dossier dari folder tujuan, lalu tulis sebagai dossier.json.
+const dossierBytes = buildGameDossier(handInDir, dossierLimits);
+writeFileSync(join(handInDir, "dossier.json"), dossierBytes);
+
+console.log(`Hand-in ARUNIKA SKIES ditulis ke ${handInDir}`);
