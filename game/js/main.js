@@ -27,11 +27,11 @@
   // Golden hour needs filmic tone mapping: warm highlights roll off
   // instead of clipping, and the low sun keeps its colour.
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.1;
   document.getElementById('game').appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 9000);
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 9000);
   const sky = T.buildSky(scene);
   T.buildTerrain(scene);
   T.buildRunway(scene);
@@ -45,6 +45,11 @@
   T.buildVegetation(scene);
   T.buildVillage(scene);
   T.buildCity(scene);
+  T.buildRiver(scene);
+  T.buildRiceTerraces(scene);
+  T.buildPlantation(scene);
+  T.buildHamlet(scene);
+  T.buildSeaBoats(scene);
   T.buildLighthouse(scene);
   T.buildVolcanoFx(scene);
   T.buildBirds(scene);
@@ -53,9 +58,12 @@
   let flight = A.createFlight();
   let missions = M.createMissions();
 
-  // Per-ring materials so passed rings turn green and the next one pulses.
+  // Per-ring materials so the next ring can pulse without tinting the rest.
+  // Canyon gates only: the green refuel ring keeps its own material and is
+  // never cloned (it is driven separately via canyonGroup.userData.refuel).
   [ringsGroup, stormGroup, canyonGroup, volcanoGroup].forEach((g) => {
-    g.children.forEach((ring) => { ring.material = ring.material.clone(); });
+    const rings = g === canyonGroup ? g.userData.gates : g.children;
+    rings.forEach((ring) => { ring.material = ring.material.clone(); });
   });
 
   // Supply crate (hidden until dropped).
@@ -103,6 +111,37 @@
     $('reticle').style.display = cockpit ? 'none' : 'block';
     // The bottom-centre hint would overlap the cockpit gauge labels.
     $('controls-hint').style.display = cockpit ? 'none' : 'block';
+    if (cockpitFrame) cockpitFrame.visible = cockpit;
+  }
+
+  // 3D cockpit frame (Neon note: the cockpit was empty 2D UI only) — a
+  // camera-parented dashboard coaming, windscreen pillars, top bar and a
+  // hint of the nose, so the cockpit camera reads as sitting IN the plane.
+  // All parts sit just past the 0.5 m near plane; dark unlit material so
+  // it reads at golden hour without extra lights.
+  const cockpitFrame = new THREE.Group();
+  {
+    const frameMat = new THREE.MeshBasicMaterial({ color: 0x141c26 });
+    const trimMat = new THREE.MeshBasicMaterial({ color: 0x3a2c1c });
+    const add = (w, h, d, x, y, z, mat, rz) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || frameMat);
+      m.position.set(x, y, z);
+      if (rz) m.rotation.z = rz;
+      cockpitFrame.add(m);
+      return m;
+    };
+    // Slim and far (z -0.9): at 0.62 m the first version read as black
+    // walls eating a third of the windscreen — now thin pillars + a low
+    // coaming that frame the view instead of blocking it.
+    add(1.15, 0.08, 0.09, 0, -0.44, -0.9);            // dashboard coaming
+    add(1.15, 0.02, 0.09, 0, -0.395, -0.9, trimMat);  // coaming trim
+    add(0.03, 0.52, 0.04, -0.55, 0.06, -0.9, null, 0.08);  // left pillar
+    add(0.03, 0.52, 0.04, 0.55, 0.06, -0.9, null, -0.08);  // right pillar
+    add(0.92, 0.04, 0.05, 0, 0.45, -0.9);             // top bar
+    add(0.20, 0.10, 0.55, 0, -0.38, -1.3);            // nose hint
+    cockpitFrame.visible = false;
+    camera.add(cockpitFrame);
+    scene.add(camera); // camera children only render if the camera is in the scene
   }
 
   function startFlying(free) {
@@ -110,6 +149,7 @@
     freeFlight = !!free;
     $('menu').classList.add('hidden');
     $('overlay').classList.add('hidden');
+    $('overlay-menu-btn').classList.add('hidden');
     $('hud').classList.remove('hidden');
     flying = true;
     paused = false;
@@ -124,7 +164,7 @@
       missions.phaseStart = 0;
       $('missions').classList.remove('hidden');
       HUD.showMessage('TAKE OFF — FULL THROTTLE (W)', 2600);
-      HUD.showPhaseBanner('SORTIE 01 — RING RUN', '6 golden rings, then the beacons, the storm, the drop, the volcano, and home.');
+      HUD.showPhaseBanner('SORTIE 01 — RING RUN', '6 golden rings, then the beacons, the storm, the canyon, the drop, the volcano, and home.');
     }
   }
 
@@ -136,6 +176,8 @@
     lastPhase = 'rings';
     landingFinal = false;
     crateGroup.visible = false;
+    resetGateVisuals();
+    $('overlay-menu-btn').classList.add('hidden');
     flying = true;
     paused = false;
     $('overlay').classList.add('hidden');
@@ -162,14 +204,17 @@
     try { localStorage.setItem('arunika-medals', JSON.stringify(best)); } catch (e) { /* private mode */ }
     return best;
   }
+  // Rewards = the true maximums of the scoring formulas in missions.js
+  // (phase points + medal bonus 50..150; landing adds timeBonus 0..1200 +
+  // fuelBonus 0..500). QA P1: LANDING used to read "+500".
   const CONTRACTS = [
-    { key: 'rings',   name: 'RING RUN',       task: '6 golden rings',            reward: '+600' },
-    { key: 'beacons', name: 'ISLAND HOP',     task: '3 island beacons',          reward: '+450' },
-    { key: 'storm',   name: 'STORM RUN',      task: '4 gates in the storm cell', reward: '+480' },
-    { key: 'canyon',  name: 'CANYON RUN',     task: '4 low gates + refuel ring', reward: '+520' },
-    { key: 'drop',    name: 'SUPPLY DROP',    task: '1 crate on Pulau Hijau',    reward: 'up to +300' },
-    { key: 'volcano', name: 'VOLCANO SURVEY', task: '3 gates around the crater', reward: '+450' },
-    { key: 'landing', name: 'LANDING',        task: 'Soft touchdown, Runway 09', reward: '+500' },
+    { key: 'rings',   name: 'RING RUN',       task: '6 golden rings',            reward: '+750' },
+    { key: 'beacons', name: 'ISLAND HOP',     task: '3 island beacons',          reward: '+600' },
+    { key: 'storm',   name: 'STORM RUN',      task: '4 gates in the storm cell', reward: '+630' },
+    { key: 'canyon',  name: 'CANYON RUN',     task: '4 low gates + refuel ring', reward: '+720' },
+    { key: 'drop',    name: 'SUPPLY DROP',    task: '1 crate on Pulau Hijau',    reward: 'up to +450' },
+    { key: 'volcano', name: 'VOLCANO SURVEY', task: '3 gates around the crater', reward: '+600' },
+    { key: 'landing', name: 'LANDING',        task: 'Soft touchdown, Runway 09', reward: 'up to +1850' },
   ];
   function renderContractBoard() {
     const rows = $('contract-rows');
@@ -192,7 +237,11 @@
 
   function endScreen(win) {
     flying = false;
-    saveMedals();
+    // Medals only persist on a finished sortie (QA P1): saving them on
+    // crash let players farm early-phase medals and then crash on purpose.
+    if (win) saveMedals();
+    renderContractBoard(); // show the fresh medals on the board next visit
+    $('overlay-menu-btn').classList.remove('hidden');
     const t = $('overlay-title'), b = $('overlay-body');
     if (win) {
       const rows = ['rings', 'beacons', 'storm', 'canyon', 'drop', 'volcano', 'landing']
@@ -211,6 +260,12 @@
       const rank = M.pilotRank(M.medalPoints(loadMedals()));
       b.textContent += '\nPilot rank: ' + rank.name + ' (' + rank.points + '/21 medal points)';
       AU.winFanfare();
+    } else if (missions.result === 'fuel') {
+      t.textContent = '⛽ OUT OF FUEL';
+      b.textContent = 'Ran out of fuel and came down outside the runway — the sortie ends here.\n' +
+        'Score ' + missions.score + '  ·  Phase: ' + M.phaseLabel(M.missionPhase(missions)) + '\n' +
+        'Tip: every finished phase tops fuel up +15%, and the green refuel ring in the canyon adds +25%.';
+      AU.crashSound();
     } else {
       t.textContent = '💥 CRASHED';
       b.textContent = 'The sortie ends here — but Arunika still waits.\n' +
@@ -237,6 +292,7 @@
       // Pulled back from v2c so the flank no longer fills the frame.
       missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
       missions.stormPassed = 4; missions.canyonPassed = 4; missions.dropDone = true;
+      missions.dropResult = { dist: 4, score: 284, medal: 'gold' };
       flight.pos.set(-1180, 260, -880); flight.yaw = 2.36; flight.throttle = 0.6; flight.speed = 50;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
@@ -249,6 +305,7 @@
       // Short final for Runway 09: 220 m out, 30 m up, on the centreline.
       missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
       missions.stormPassed = 4; missions.canyonPassed = 4; missions.dropDone = true; missions.volcanoPassed = 3;
+      missions.dropResult = { dist: 4, score: 284, medal: 'gold' };
       flight.pos.set(-260, 30, 90); flight.yaw = -Math.PI / 2; flight.throttle = 0.38; flight.speed = 34;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
@@ -257,6 +314,15 @@
       // ring and drop-zone smoke ahead, storm cell far to the left.
       missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
       flight.pos.set(240, 170, 650); flight.yaw = Math.PI; flight.throttle = 0.55; flight.speed = 48;
+      flight.airborne = true; flight.onGround = false;
+      setCamMode('chase');
+    } else if (SHOT === 'cityhigh') {
+      // High oblique over Kota Arunika for the aerial city check: stepped
+      // skyline, diagonal avenue, plaza, parks and street trees from above.
+      missions.ringsPassed = 6; missions.beaconsVisited = [true, true, true];
+      missions.stormPassed = 4; missions.canyonPassed = 0;
+      missions.dropResult = { dist: 4, score: 284, medal: 'gold' };
+      flight.pos.set(700, 260, 380); flight.yaw = 0.75; flight.throttle = 0.55; flight.speed = 48;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
     } else if (SHOT === 'city') {
@@ -279,19 +345,14 @@
     AU.init(); AU.resume();
     if (e.key.toLowerCase() === 'c') setCamMode(camMode === 'chase' ? 'cockpit' : 'chase');
     if (e.key.toLowerCase() === 'm') AU.toggleMute();
-    if (e.key === ' ' && flying && !freeFlight && M.missionPhase(missions) === 'drop') {
-      if (M.dropCrate(missions, flight)) {
-        crateGroup.visible = true;
-        HUD.showMessage('CRATE AWAY — WATCH IT FALL', 1800);
-        AU.dropWhistle();
-      }
-    }
+    if (e.key === ' ' && flying && !freeFlight && M.missionPhase(missions) === 'drop') dropCrate();
     if (e.key.toLowerCase() === 'r' && flying) resetFlight();
     if (e.key.toLowerCase() === 'p' && flying) {
       paused = !paused;
       $('overlay-title').textContent = 'PAUSED';
       $('overlay-body').textContent = 'Press P to resume, R to reset.';
       $('overlay-btn').textContent = 'RESUME';
+      $('overlay-menu-btn').classList.add('hidden'); // pause is not an end screen
       $('overlay').classList.toggle('hidden', !paused);
     }
   });
@@ -301,6 +362,20 @@
   $('overlay-btn').addEventListener('click', () => {
     if (paused) { paused = false; $('overlay').classList.add('hidden'); return; }
     resetFlight();
+  });
+  // Back to the menu from a win/crash screen: the contract board (with the
+  // fresh medals) is what the player sees next — progression stays visible.
+  $('overlay-menu-btn').addEventListener('click', () => {
+    flying = false; paused = false;
+    $('overlay').classList.add('hidden');
+    $('hud').classList.add('hidden');
+    $('menu').classList.remove('hidden');
+    renderContractBoard();
+    const bestEl = $('menu-best');
+    if (bestEl) {
+      const best = Number(localStorage.getItem('arunika-best') || 0);
+      bestEl.textContent = best > 0 ? 'BEST SCORE — ' + best : 'No flights logged yet — set the first best score.';
+    }
   });
   // Mouse drag orbits the chase camera a little; click also wakes audio.
   let dragging = false, lastX = 0, lastY = 0;
@@ -320,6 +395,78 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
+  // Shared by the SPACE key and the on-screen DROP button (touch).
+  function dropCrate() {
+    if (!flying || freeFlight || M.missionPhase(missions) !== 'drop') return;
+    if (M.dropCrate(missions, flight)) {
+      crateGroup.visible = true;
+      HUD.showMessage('CRATE AWAY — WATCH IT FALL', 1800);
+      AU.dropWhistle();
+    }
+  }
+
+  // --- touch controls --------------------------------------------------------
+  // Left half of the screen = virtual stick (drag: pitch + roll), right half
+  // = throttle slider (drag up: more throttle). A DROP button appears on
+  // touch devices (see #touch-drop). All self-written, no library.
+  const touch = { stickId: null, stickOX: 0, stickOY: 0, pitch: 0, roll: 0, thrId: null, thrOY: 0, throttleDelta: 0, brake: false };
+  const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
+  if (isTouch) document.body.classList.add('touch');
+  renderer.domElement.addEventListener('touchstart', (e) => {
+    AU.init(); AU.resume();
+    for (const t of e.changedTouches) {
+      if (t.clientX < window.innerWidth / 2 && touch.stickId === null) {
+        touch.stickId = t.identifier; touch.stickOX = t.clientX; touch.stickOY = t.clientY;
+      } else if (touch.thrId === null) {
+        touch.thrId = t.identifier; touch.thrOY = t.clientY;
+      }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  renderer.domElement.addEventListener('touchmove', (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === touch.stickId) {
+        touch.roll = Math.max(-1, Math.min(1, (t.clientX - touch.stickOX) / 60));
+        touch.pitch = Math.max(-1, Math.min(1, -(t.clientY - touch.stickOY) / 60));
+      } else if (t.identifier === touch.thrId) {
+        touch.throttleDelta = Math.max(-1, Math.min(1, -(t.clientY - touch.thrOY) / 120)) * 0.45;
+      }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  const endTouch = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === touch.stickId) { touch.stickId = null; touch.pitch = 0; touch.roll = 0; }
+      if (t.identifier === touch.thrId) { touch.thrId = null; touch.throttleDelta = 0; }
+    }
+  };
+  renderer.domElement.addEventListener('touchend', endTouch);
+  renderer.domElement.addEventListener('touchcancel', endTouch);
+  // Contextual on-screen button (QA P0): DROP during the drop phase,
+  // BRAKE (hold) on the ground / during landing — touch players had no
+  // brake at all. Hidden in flight phases where it does nothing.
+  const touchBtn = $('touch-drop');
+  touchBtn.addEventListener('click', () => { AU.init(); AU.resume(); if (touchBtn.dataset.mode === 'drop') dropCrate(); });
+  touchBtn.addEventListener('touchstart', (e) => { if (touchBtn.dataset.mode === 'brake') { touch.brake = true; e.preventDefault(); } }, { passive: false });
+  touchBtn.addEventListener('touchend', () => { touch.brake = false; });
+  touchBtn.addEventListener('touchcancel', () => { touch.brake = false; });
+  function updateTouchButton() {
+    if (!isTouch || !flying || freeFlight || missions.finished) { touchBtn.classList.add('hidden'); touch.brake = false; return; }
+    const phase = M.missionPhase(missions);
+    if (phase === 'drop') {
+      touchBtn.classList.remove('hidden');
+      touchBtn.textContent = '⬇ DROP';
+      touchBtn.dataset.mode = 'drop';
+    } else if (flight.onGround || phase === 'landing') {
+      touchBtn.classList.remove('hidden');
+      touchBtn.textContent = '🛑 BRAKE';
+      touchBtn.dataset.mode = 'brake';
+    } else {
+      touchBtn.classList.add('hidden');
+      touch.brake = false;
+    }
+  }
+
   function readKeys() {
     input.pitch = 0; input.roll = 0; input.rudder = 0; input.throttleDelta = 0; input.brake = false;
     if (keys['w']) input.throttleDelta += 0.45 * frameDt;
@@ -331,6 +478,13 @@
     if (keys['q']) input.rudder -= 1;
     if (keys['e']) input.rudder += 1;
     if (keys[' ']) input.brake = true;
+    // Touch stick + throttle slider feed the same input channels. The
+    // throttle slider MUST be scaled by frameDt like the keyboard (QA P0:
+    // unscaled it moved 0.45/frame — full/habis in ~0.04 s).
+    input.pitch += touch.pitch;
+    input.roll += touch.roll;
+    input.throttleDelta += touch.throttleDelta * frameDt;
+    if (touch.brake) input.brake = true;
   }
 
   // Steer toward a world target (shared by autopilot phases).
@@ -355,7 +509,7 @@
   function autopilot(dt) {
     const phase = M.missionPhase(missions);
     if (phase === 'rings') { const r = M.nextRingTarget(missions); steerTo(r.x, r.y, r.z, dt); }
-    else if (phase === 'beacons') { const b = M.nextBeaconTarget(missions); steerTo(b.x, T.groundHeight(b.x, b.z) + 45, b.z, dt); }
+    else if (phase === 'beacons') { const b = M.nextBeaconTarget(missions, flight); steerTo(b.x, T.groundHeight(b.x, b.z) + 45, b.z, dt); }
     else if (phase === 'storm') { const g = M.nextStormTarget(missions); steerTo(g.x, g.y, g.z, dt); }
     else if (phase === 'canyon') {
       const g = M.nextCanyonTarget(missions); steerTo(g.x, g.y, g.z, dt);
@@ -472,13 +626,41 @@
     camera.rotateZ(f.roll * 0.22); // slight roll with the plane, never fights the pilot
   }
 
-  function updateGateVisuals(t) {
-    ringsGroup.children.forEach((ring, i) => {
-      if (i < missions.ringsPassed) {
-        ring.material.color.setHex(0x37d67a);
-        ring.material.emissive.setHex(0x0a5a2a);
+  // Restore every gate to its fresh-sortie look: all rings visible, base
+  // colours, no pulse. updateGateVisuals() re-derives the same state every
+  // frame from `missions`, but resetFlight() must leave the scene clean even
+  // before the next frame runs.
+  function resetGateVisuals() {
+    const show = (group, base, emiss) => {
+      group.children.forEach((ring) => {
+        ring.visible = true;
+        ring.material.color.setHex(base);
+        ring.material.emissive.setHex(emiss);
         ring.scale.setScalar(1);
-      } else if (i === missions.ringsPassed) {
+      });
+    };
+    show(ringsGroup, 0xffbe50, 0xa86e00);
+    show(stormGroup, 0x9fb4ff, 0x2233aa);
+    show(volcanoGroup, 0xff7a4d, 0xaa2200);
+    canyonGroup.userData.gates.forEach((ring) => {
+      ring.visible = true;
+      ring.material.color.setHex(0xc084fc);
+      ring.material.emissive.setHex(0x7a2fd0);
+      ring.scale.setScalar(1);
+    });
+    const refuel = canyonGroup.userData.refuel;
+    if (refuel) { refuel.visible = true; refuel.scale.setScalar(1); }
+    beaconsGroup.children.forEach((beam) => { beam.visible = true; });
+  }
+
+  function updateGateVisuals(t) {
+    // Passed rings VANISH instead of turning green: a trail of green hoops
+    // floating over the skyline reads as clutter (and ruins the city shots).
+    // The mission list + HUD already carry the progress, so nothing is lost.
+    ringsGroup.children.forEach((ring, i) => {
+      ring.visible = i >= missions.ringsPassed;
+      if (!ring.visible) return;
+      if (i === missions.ringsPassed) {
         ring.material.color.setHex(0xffbe50);
         ring.material.emissive.setHex(0xa86e00);
         ring.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
@@ -490,11 +672,9 @@
     });
     const pulse = (group, passed, base, emiss) => {
       group.children.forEach((ring, i) => {
-        if (i < passed) {
-          ring.material.color.setHex(0x37d67a);
-          ring.material.emissive.setHex(0x0a5a2a);
-          ring.scale.setScalar(1);
-        } else if (i === passed) {
+        ring.visible = i >= passed;
+        if (!ring.visible) return;
+        if (i === passed) {
           ring.material.color.setHex(base);
           ring.material.emissive.setHex(emiss);
           ring.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
@@ -509,11 +689,9 @@
     pulse(volcanoGroup, missions.volcanoPassed, 0xff7a4d, 0xaa2200);
     // Canyon gates pulse like the others; the refuel ring hides once taken.
     canyonGroup.userData.gates.forEach((ring, i) => {
-      if (i < missions.canyonPassed) {
-        ring.material.color.setHex(0x37d67a);
-        ring.material.emissive.setHex(0x0a5a2a);
-        ring.scale.setScalar(1);
-      } else if (i === missions.canyonPassed) {
+      ring.visible = i >= missions.canyonPassed;
+      if (!ring.visible) return;
+      if (i === missions.canyonPassed) {
         ring.material.color.setHex(0xc084fc);
         ring.material.emissive.setHex(0x7a2fd0);
         ring.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
@@ -559,8 +737,17 @@
     }
     if (mevs.includes('volcanoGate')) { HUD.showMessage('SURVEY GATE ' + missions.volcanoPassed + '/3  +150', 1400); AU.chime(); }
     if (mevs.includes('volcanoDone')) { HUD.showPhaseBanner('FINAL — LANDING', 'Line up for Runway 09, Pulau Arunika. Fuel +15%.'); AU.medalFanfare(); }
+    // Phase medals were emitted but never shown (QA P1): surface each one.
+    for (const ev of mevs) {
+      if (ev.startsWith('medal:')) {
+        const medal = ev.slice(6);
+        HUD.showMessage('PHASE MEDAL — ' + medalEmoji(medal) + ' ' + medal.toUpperCase(), 2600);
+      }
+    }
+    if (mevs.includes('dropMissed')) HUD.showMessage('CRATE MISSED THE ZONE — FLY ANOTHER PASS', 2600);
     if (mevs.includes('win')) endScreen(true);
     if (mevs.includes('crash') || fev.crash) endScreen(false);
+    if (mevs.includes('fuelOut')) endScreen(false);
     A.applyToMesh(flight, plane);
     AU.setFlight(flight.throttle, flight.speed, flight.airborne);
     // Phase change banner (covers medal events too).
@@ -573,7 +760,8 @@
     frameDt = Math.min(clock.getDelta(), 0.05);
     elapsed += frameDt;
     frameCount++;
-    // FPS fallback: if the machine struggles, drop shadows once.
+    // FPS fallback (quality tiers, Opus): if the machine struggles, drop
+    // shadows AND pixel ratio once — a blurrier 60 fps beats a crisp 15.
     if (!fpsChecked) {
       fpsAccum += frameDt; fpsFrames++;
       if (fpsFrames > 240) {
@@ -582,9 +770,10 @@
         if (avgFps < 22 && !shadowsOff) {
           shadowsOff = true;
           renderer.shadowMap.enabled = false;
+          renderer.setPixelRatio(1);
           if (sky.sun) sky.sun.castShadow = false;
           scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
-          console.log('[arunika] low fps (' + avgFps.toFixed(1) + ') — shadows off');
+          console.log('[arunika] low fps (' + avgFps.toFixed(1) + ') — shadows off, pixelRatio 1');
         }
       }
     }
@@ -615,10 +804,13 @@
     updateCamera(frameDt);
     updateGateVisuals(elapsed);
     HUD.updateHUD(flight, missions);
+    updateTouchButton(); // contextual DROP / BRAKE button on touch devices
     if (flying && !freeFlight && !missions.finished) {
-      const tgt = M.nextTarget(missions);
+      const tgt = M.nextTarget(missions, flight);
       if (tgt) {
-        tgt.dist = Math.hypot(flight.pos.x - tgt.x, flight.pos.y - tgt.y, flight.pos.z - tgt.z);
+        // Horizontal (2D) distance — the same number the ND readout shows
+        // (DME-style); the old 3D value disagreed with it by up to ~80 m.
+        tgt.dist = Math.hypot(flight.pos.x - tgt.x, flight.pos.z - tgt.z);
         HUD.updateTargetArrow(camera, tgt);
       }
     } else {
@@ -644,6 +836,7 @@
   }
   setCamMode(camMode);
   A.applyToMesh(flight, plane);
+  renderer.compile(scene, camera); // warm the shader cache before frame 1
   if (SHOT) applyShotPose();
   else if (FREE_PARAM) { /* menu stays; FREE FLIGHT starts from the button */ }
   // Headless test hook: start the sortie with no click.

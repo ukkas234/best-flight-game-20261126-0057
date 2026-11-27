@@ -11,6 +11,7 @@
 <div id="vignette"></div>
 <div id="flash"></div>
 <div id="target-arrow" class="hidden">➤</div>
+<div id="target-dist" class="hidden"></div>
 
 <!-- HUD -->
 <div id="hud" class="hidden">
@@ -25,12 +26,13 @@
   <div id="hud-top-right" class="panel">
     <div class="row"><span class="label">SCORE</span><span id="hud-score">0</span></div>
     <div class="row"><span class="label">TIME</span><span id="hud-time">00:00</span></div>
+    <div class="row"><span class="label">PHASE</span><span id="hud-phase">00:00</span><span class="unit" id="hud-phase-gold"></span></div>
     <div class="row"><span class="label">FUEL</span><span id="fuel-bar"><span id="fuel-fill"></span></span><span id="hud-fuel">100%</span></div>
     <div class="row"><span class="label">THR</span><span id="thr-bar"><span id="thr-fill"></span></span><span id="hud-thr">0%</span></div>
     <div class="row"><span class="label">DMG</span><span id="dmg-bar"><span id="dmg-fill"></span></span><span id="hud-dmg">0%</span></div>
   </div>
   <div id="horizon-wrap" class="panel"><canvas id="horizon" width="140" height="140"></canvas><div class="cap">ATTITUDE</div></div>
-  <div id="minimap-wrap" class="panel"><canvas id="minimap" width="150" height="150"></canvas><div class="cap">NUSANTARA &middot; ARUNIKA</div></div>
+  <div id="minimap-wrap" class="panel"><canvas id="minimap" width="210" height="210"></canvas><div class="cap">NAV DISPLAY &middot; HDG UP</div></div>
   <div id="missions" class="panel">
     <div class="m-title">MISSION &mdash; SORTIE 01</div>
     <div id="mission-list"></div>
@@ -40,6 +42,7 @@
   <div id="warn"></div>
   <div id="reticle">+</div>
   <div id="controls-hint">W/S throttle &middot; &uarr;/&darr; pitch &middot; &larr;/&rarr; bank &middot; Q/E rudder &middot; SPACE drop &middot; C camera &middot; P pause &middot; R reset</div>
+  <button id="touch-drop">⬇ DROP</button>
 </div>
 
 <!-- Cockpit dashboard (cockpit camera only) -->
@@ -75,7 +78,7 @@
     <div id="contract-board">
       <div id="contract-title">CONTRACT BOARD &mdash; BEST MEDALS</div>
       <div id="contract-rows"></div>
-      <div id="menu-rank">PILOT RANK — CADET · 0/18 medal points</div>
+      <div id="menu-rank">PILOT RANK — CADET · 0/21 medal points</div>
     </div>
     <div id="menu-buttons">
       <button id="btn-fly">✈ &nbsp;FLY THE SORTIE</button>
@@ -88,7 +91,7 @@
 </div>
 
 <!-- Pause / end screens -->
-<div id="overlay" class="hidden"><div id="overlay-card"><h2 id="overlay-title"></h2><div id="overlay-body"></div><button id="overlay-btn">FLY AGAIN</button></div></div>
+<div id="overlay" class="hidden"><div id="overlay-card"><h2 id="overlay-title"></h2><div id="overlay-body"></div><div id="overlay-buttons"><button id="overlay-btn">FLY AGAIN</button><button id="overlay-menu-btn" class="hidden">← BACK TO MENU</button></div></div></div>
 
 <script src="vendor/three.min.js"></script>
 <script src="js/terrain.js"></script>

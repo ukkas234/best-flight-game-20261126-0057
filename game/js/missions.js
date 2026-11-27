@@ -62,9 +62,18 @@
   function nextRingTarget(m) {
     return m.ringsPassed < T.RING_COURSE.length ? T.RING_COURSE[m.ringsPassed] : null;
   }
-  function nextBeaconTarget(m) {
-    for (let i = 0; i < T.BEACONS.length; i++) if (!m.beaconsVisited[i]) return { i, ...T.BEACONS[i] };
-    return null;
+  // Beacons in any order: the next one is the NEAREST unvisited beacon,
+  // so the hop never forces a 2 km zig-zag across the map (QA: the fixed
+  // Ombak -> Senja -> Hijau order crossed the whole archipelago twice).
+  function nextBeaconTarget(m, f) {
+    let best = null, bestD = Infinity;
+    for (let i = 0; i < T.BEACONS.length; i++) {
+      if (m.beaconsVisited[i]) continue;
+      const b = T.BEACONS[i];
+      const d = f ? Math.hypot(f.pos.x - b.x, f.pos.z - b.z) : i;
+      if (d < bestD) { bestD = d; best = { i, ...b }; }
+    }
+    return best;
   }
   function nextStormTarget(m) {
     return m.stormPassed < T.STORM_GATES.length ? T.STORM_GATES[m.stormPassed] : null;
@@ -91,10 +100,10 @@
   }
 
   // The next thing the pilot should fly to (world position + label).
-  function nextTarget(m) {
+  function nextTarget(m, f) {
     const phase = missionPhase(m);
     if (phase === 'rings') { const r = nextRingTarget(m); return r ? { x: r.x, y: r.y, z: r.z, label: 'RING ' + (m.ringsPassed + 1) + '/6' } : null; }
-    if (phase === 'beacons') { const b = nextBeaconTarget(m); return b ? { x: b.x, y: T.groundHeight(b.x, b.z) + 45, z: b.z, label: 'BEACON — ' + b.name } : null; }
+    if (phase === 'beacons') { const b = nextBeaconTarget(m, f); return b ? { x: b.x, y: T.groundHeight(b.x, b.z) + 45, z: b.z, label: 'BEACON — ' + b.name } : null; }
     if (phase === 'storm') { const g = nextStormTarget(m); return g ? { x: g.x, y: g.y, z: g.z, label: 'STORM GATE ' + (m.stormPassed + 1) + '/4' } : null; }
     if (phase === 'canyon') { const g = nextCanyonTarget(m); return g ? { x: g.x, y: g.y, z: g.z, label: 'CANYON GATE ' + (m.canyonPassed + 1) + '/4' } : null; }
     if (phase === 'drop') return { x: T.DROP_ZONE.x, y: T.groundHeight(T.DROP_ZONE.x, T.DROP_ZONE.z) + 110, z: T.DROP_ZONE.z, label: 'DROP ZONE — SPACE TO DROP' };
@@ -133,7 +142,7 @@
         }
       }
     } else if (phase === 'beacons') {
-      const b = nextBeaconTarget(m);
+      const b = nextBeaconTarget(m, f);
       if (b) {
         const gy = T.groundHeight(b.x, b.z);
         const d = Math.hypot(f.pos.x - b.x, f.pos.y - (gy + 45), f.pos.z - b.z);
@@ -188,18 +197,26 @@
         const gy = T.groundHeight(m.crate.x, m.crate.z);
         if (m.crate.y <= gy + 1.5) {
           m.crate.y = gy + 1.5;
-          m.crateLanded = true;
           const dist = Math.hypot(m.crate.x - T.DROP_ZONE.x, m.crate.z - T.DROP_ZONE.z);
-          const acc = Math.max(0, 300 - Math.round(dist * 4));
-          m.score += acc;
-          const medal = dist < 12 ? 'gold' : dist < 25 ? 'silver' : 'bronze';
-          m.medals.drop = medal;
-          m.score += medalBonus(medal);
-          if (f) f.fuel = Math.min(100, f.fuel + 15);
-          m.phaseStart = m.time;
-          m.dropResult = { dist: Math.round(dist), score: acc, medal };
-          m.dropDone = true;
-          evs.push('dropLanded');
+          if (dist > 120) {
+            // Missed the island entirely (sea / far away): the drop does
+            // NOT count — reset so the pilot must fly another pass.
+            m.crate = null;
+            m.crateLanded = false;
+            evs.push('dropMissed');
+          } else {
+            m.crateLanded = true;
+            const acc = Math.max(0, 300 - Math.round(dist * 4));
+            m.score += acc;
+            const medal = dist < 12 ? 'gold' : dist < 25 ? 'silver' : 'bronze';
+            m.medals.drop = medal;
+            m.score += medalBonus(medal);
+            if (f) f.fuel = Math.min(100, f.fuel + 15);
+            m.phaseStart = m.time;
+            m.dropResult = { dist: Math.round(dist), score: acc, medal };
+            m.dropDone = true;
+            evs.push('dropLanded');
+          }
         }
       }
     } else if (phase === 'volcano') {
@@ -238,6 +255,16 @@
       m.result = 'crash';
       evs.push('crash');
     }
+    // Out of fuel AND rolled to a stop: no way to take off again, so end
+    // the sortie instead of soft-locking the player (QA P0 — previously
+    // the game just sat there forever). No runway exemption needed: in the
+    // landing phase a stop on the strip already fired 'win' above and set
+    // m.finished, so this only catches genuine dead ends.
+    if (f.fuel <= 0 && f.onGround && !f.airborne && f.speed < 3 && !m.finished) {
+      m.finished = true;
+      m.result = 'fuel';
+      evs.push('fuelOut');
+    }
     if (f.fuel <= 0 && f.airborne && !m.finished) {
       evs.push('fuelEmpty');
     }
@@ -262,7 +289,7 @@
       row('ISLAND HOP', m.beaconsVisited.every(Boolean), ph === 'beacons', 'teal', m.beaconsVisited.filter(Boolean).length + '/3'),
       row('STORM RUN', m.stormPassed === T.STORM_GATES.length, ph === 'storm', 'blue', m.stormPassed + '/4'),
       row('CANYON RUN', m.canyonPassed === T.CANYON_GATES.length, ph === 'canyon', 'violet', m.canyonPassed + '/4'),
-      row('SUPPLY DROP', m.dropDone, ph === 'drop', 'orange', m.dropDone && m.dropResult ? m.dropResult.dist + 'm off' : 'SPACE to drop'),
+      row('SUPPLY DROP', m.dropDone, ph === 'drop', 'orange', m.dropDone && m.dropResult ? m.dropResult.dist + 'm off' : ph === 'drop' ? 'SPACE to drop' : ''),
       row('VOLCANO SURVEY', m.volcanoPassed === T.VOLCANO_GATES.length, ph === 'volcano', 'red', m.volcanoPassed + '/3'),
       row('LANDING', m.landed, ph === 'landing', 'white', ''),
     ];
@@ -300,6 +327,6 @@
   window.ARUNIKA.missions = {
     createMissions, stepMissions, missionPhase, phaseLabel, nextTarget, missionList,
     formatTime, nextRingTarget, nextBeaconTarget, nextStormTarget, nextCanyonTarget, nextVolcanoTarget,
-    dropCrate, medalBonus, medalPoints, pilotRank,
+    dropCrate, medalBonus, medalPoints, pilotRank, medalCuts: MEDAL_CUTS,
   };
 })();

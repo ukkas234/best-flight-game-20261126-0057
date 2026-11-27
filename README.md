@@ -76,7 +76,7 @@ shadows off automatically to hold the frame rate.
 ## Screenshots
 
 `?shot=cover` (volcano survey), `?shot=cockpit` (ring run, cockpit),
-`?shot=runway` (short final), `?shot=islands` (high over the storm cell).
+`?shot=runway` (short final), `?shot=city` (low over Kota Arunika at golden hour).
 
 ## Hand in
 
