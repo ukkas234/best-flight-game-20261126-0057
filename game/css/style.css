@@ -4,8 +4,8 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b2239; }
 body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf4ff; }
 #game, #game canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .hidden { display: none !important; }
-.panel { position: fixed; background: rgba(6, 24, 44, 0.72); border: 1px solid rgba(255, 190, 80, 0.45);
-  border-radius: 8px; padding: 8px 10px; backdrop-filter: blur(2px); z-index: 5; }
+.panel { position: fixed; background: rgba(12, 18, 28, 0.42); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px; padding: 8px 10px; backdrop-filter: blur(6px); z-index: 5; }
 .label { color: #ffbe50; font-size: 11px; letter-spacing: 2px; width: 38px; display: inline-block; }
 .unit { color: #9fc6e8; font-size: 11px; margin-left: 3px; }
 .row { font-size: 20px; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; }
@@ -18,9 +18,10 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
 #fuel-fill, #thr-fill, #dmg-fill { display: block; height: 100%; width: 100%; }
 #fuel-fill { background: #37d67a; } #thr-fill { background: #ffbe50; } #dmg-fill { background: #ff5a4e; width: 0%; }
 #compass { top: 14px; left: 50%; transform: translateX(-50%); width: 300px; height: 34px; overflow: hidden;
-  padding: 0; text-align: center; }
-#compass-strip { white-space: nowrap; font-size: 15px; letter-spacing: 6px; line-height: 32px; color: #cfe6f7;
+  padding: 12px 0 0; text-align: center; }
+#compass-strip { white-space: nowrap; font-family: "Consolas", "SF Mono", monospace; font-size: 15px; letter-spacing: 0; line-height: 22px; color: #cfe6f7;
   font-weight: 600; font-variant-numeric: tabular-nums; text-align: left; }
+.cs-cell { display: inline-block; width: 57.6px; text-align: center; }
 #compass-needle { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); color: #ffbe50; font-size: 13px; }
 #horizon-wrap { left: 14px; bottom: 14px; padding: 6px; text-align: center; }
 #horizon { border-radius: 50%; border: 2px solid rgba(255,190,80,.6); display: block; }
@@ -70,14 +71,14 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
 #canopy { position: absolute; inset: 0; background:
   radial-gradient(ellipse 120% 90% at 50% 0%, rgba(120,190,255,.10), rgba(0,0,0,0) 55%),
   linear-gradient(to top, rgba(4,12,24,.55), rgba(4,12,24,0) 26%); }
-#dash { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); transform-origin: bottom center; display: flex; gap: 14px;
+#dash { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); transform-origin: bottom center; display: flex; gap: 14px;
   align-items: flex-end; background: linear-gradient(to top, #10161d 55%, rgba(16,22,29,.85));
   border-top: 3px solid #2b3a48; border-left: 3px solid #2b3a48; border-right: 3px solid #2b3a48;
-  border-radius: 18px 18px 0 0; padding: 14px 26px 10px; box-shadow: 0 -6px 30px rgba(0,0,0,.55); }
+  border-radius: 18px 18px 0 0; padding: 14px 26px 16px; box-shadow: 0 -6px 30px rgba(0,0,0,.55); }
 .gauge { text-align: center; }
 .gauge canvas { border-radius: 50%; background: radial-gradient(circle at 50% 42%, #1d2f42, #0a1420 78%);
   border: 2px solid #4a5a68; box-shadow: inset 0 0 18px rgba(255,190,80,.25); }
-.g-label { font-size: 10px; letter-spacing: 2px; color: #ffbe50; margin-top: 3px; }
+.g-label { font-size: 11px; letter-spacing: 2px; color: #cbd5e1; margin-top: 3px; }
 .g-big { font-size: 30px; font-weight: 800; color: #eaf4ff; line-height: 110px; width: 110px; height: 110px;
   border-radius: 50%; background: radial-gradient(circle at 50% 42%, #1d2f42, #0a1420 78%);
   border: 2px solid #4a5a68; }
@@ -131,7 +132,16 @@ body { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #eaf
 #overlay-menu-btn:hover { background: rgba(255,190,80,.18); }
 
 /* --- Touch controls (shown only on touch devices) --- */
-#touch-drop { display: none; position: fixed; right: 14px; bottom: 180px; z-index: 7;
+#touch-bar, #touch-rudder { display: none; position: fixed; left: 50%; transform: translateX(-50%);
+  z-index: 7; gap: 8px; user-select: none; -webkit-user-select: none; touch-action: none; }
+#touch-bar { top: 54px; }
+#touch-rudder { bottom: 14px; }
+.touch-pill { font-size: 13px; font-weight: 800; letter-spacing: 1.5px; color: #eaf4ff;
+  background: rgba(6, 24, 44, 0.82); border: 1.5px solid rgba(255, 190, 80, 0.65);
+  border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+.touch-pill:active { background: rgba(255, 190, 80, 0.35); color: #fff; }
+body.touch #touch-bar, body.touch #touch-rudder { display: flex; }
+#touch-drop { display: none; position: fixed; right: 14px; bottom: 280px; z-index: 7;
   font-size: 17px; font-weight: 800; letter-spacing: 2px; color: #1a1206;
   background: linear-gradient(180deg, #ffd97a, #ff9e2c); border: none; border-radius: 10px;
   padding: 14px 18px; box-shadow: 0 6px 24px rgba(255,158,44,.45); }
@@ -165,8 +175,14 @@ body.touch #controls-hint { display: none; }
   #message { font-size: 24px; }
   #phase-banner .pb-title { font-size: 28px; }
   #horizon-wrap { display: none; } /* attitude hides on phones, the ND stays */
+  /* Touch layout (saran b): #touch-bar at top:54px stacked on the HUD
+     panels, and #touch-rudder at bottom centre covered the middle dial
+     in cockpit mode. Bar goes 2-row above the ND; rudder goes bottom-left. */
+  #touch-bar { top: auto; bottom: 168px; flex-wrap: wrap; max-width: 220px; justify-content: center; }
+  #touch-rudder { left: 12px; transform: none; bottom: 12px; }
+  #touch-drop { bottom: 168px; }
   #minimap-wrap { padding: 3px; }
-  #minimap { width: 120px; height: 120px; }
+  #minimap { width: 140px; height: 140px; }
   #minimap-wrap .cap { display: none; }
   #missions { min-width: 0; max-width: 62vw; top: 150px; }
   #btn-fly, #overlay-btn, #btn-free, #overlay-menu-btn { font-size: 16px; padding: 12px 22px; }

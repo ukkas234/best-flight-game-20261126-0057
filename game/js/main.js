@@ -20,10 +20,40 @@
 
   // --- renderer / scene ----------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Quality tiers (Opus round 2): pixelRatio + shadows + instance counts.
+  const TIERS = {
+    high: { pr: Math.min(window.devicePixelRatio || 1, 2.0), shadows: true,  inst: 1.00, clouds: 1.00, treeShadow: true,  pointLight: true,  treeSway: true,  mapSize: 1024 },
+    med:  { pr: Math.min(window.devicePixelRatio || 1, 1.25), shadows: true,  inst: 0.65, clouds: 0.75, treeShadow: false, pointLight: false, treeSway: true,  mapSize: 512 },
+    low:  { pr: 1.0,                                          shadows: false, inst: 0.38, clouds: 0.50, treeShadow: false, pointLight: false, treeSway: false, mapSize: 512 },
+  };
+  const isTouchEarly = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
+  let currentTier = params.get('quality') || (isTouchEarly ? 'med' : 'high');
+  function applyTier(name) {
+    const cfg = TIERS[name] || TIERS.high;
+    currentTier = name;
+    renderer.setPixelRatio(cfg.pr);
+    renderer.shadowMap.enabled = cfg.shadows;
+    if (sky.sun) {
+      sky.sun.castShadow = cfg.shadows;
+      // Shadow mapSize per tier (Opus): dispose the old map so the new
+      // size actually allocates; a bare set() on a live map is ignored.
+      if (sky.sun.shadow.mapSize.x !== cfg.mapSize) {
+        sky.sun.shadow.mapSize.set(cfg.mapSize, cfg.mapSize);
+        if (sky.sun.shadow.map) { sky.sun.shadow.map.dispose(); sky.sun.shadow.map = null; }
+      }
+    }
+    T.setQuality(cfg);
+    // Material arrays (city buildings) must all get needsUpdate, or the
+    // low-tier shadow shader never re-compiles (Antigravity compliance b).
+    scene.traverse((o) => {
+      if (!o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => { m.needsUpdate = true; });
+    });
+  }
   // Golden hour needs filmic tone mapping: warm highlights roll off
   // instead of clipping, and the low sun keeps its colour.
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -87,6 +117,7 @@
   let freeFlight = FREE_PARAM;
   let camOrbit = { x: 0, y: 0 };
   let camPos = new THREE.Vector3(0, 40, 60);
+  const cockpitUp = new THREE.Vector3(0, 1, 0); // plane-up blend for cockpit cam
   const keys = {};
   const input = { pitch: 0, roll: 0, rudder: 0, throttleDelta: 0, brake: false };
   let lastPhase = 'rings';
@@ -103,11 +134,15 @@
     plane.group.visible = true;
     const canopy = plane.group.getObjectByName('canopy');
     if (canopy) canopy.visible = !cockpit;
-    if (plane.bladeMat) plane.bladeMat.opacity = cockpit ? 0.15 : 1;
-    if (plane.discMat) plane.discMat.opacity = cockpit ? 0.30 : 1;
-    // In cockpit view the prop sits 3 m ahead of the lens and reads as a
-    // grey band across the windscreen: hide it outright, the nose carries it.
-    if (plane.prop) plane.prop.visible = !cockpit;
+    if (plane.bladeMat) plane.bladeMat.opacity = cockpit ? 0.15 : 0.28;
+    if (plane.discMat) plane.discMat.opacity = cockpit ? 0.14 : 0.18;
+    // Prop disc stays visible in cockpit (Neon): a faint spinning disc
+    // ahead of the cowling, never a solid grey band.
+    if (plane.prop) plane.prop.visible = true;
+    // Cockpit mode hides the duplicated top HUD panels (all data is on
+    // the 7 gauges below) and frees ~20% of the view.
+    $('hud-top-left').classList.toggle('hidden', cockpit);
+    $('hud-top-right').classList.toggle('hidden', cockpit);
     $('reticle').style.display = cockpit ? 'none' : 'block';
     // The bottom-centre hint would overlap the cockpit gauge labels.
     $('controls-hint').style.display = cockpit ? 'none' : 'block';
@@ -121,8 +156,13 @@
   // it reads at golden hour without extra lights.
   const cockpitFrame = new THREE.Group();
   {
-    const frameMat = new THREE.MeshBasicMaterial({ color: 0x141c26 });
-    const trimMat = new THREE.MeshBasicMaterial({ color: 0x3a2c1c });
+    // Gunmetal matte frame (#222933, metalness 0.4) with rivet trim
+    // (#4A5568): A-pillars at 22 deg join the coaming and the header rail
+    // with NO gaps at the four corners; top bar sits high (y 0.50) so it
+    // never clips the compass strip.
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x222933 });
+    const trimMat = new THREE.MeshLambertMaterial({ color: 0x4a5568 });
+    const glareMat = new THREE.MeshLambertMaterial({ color: 0x1a1e24 });
     const add = (w, h, d, x, y, z, mat, rz) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || frameMat);
       m.position.set(x, y, z);
@@ -130,22 +170,37 @@
       cockpitFrame.add(m);
       return m;
     };
-    // Slim and far (z -0.9): at 0.62 m the first version read as black
-    // walls eating a third of the windscreen — now thin pillars + a low
-    // coaming that frame the view instead of blocking it.
-    add(1.15, 0.08, 0.09, 0, -0.44, -0.9);            // dashboard coaming
-    add(1.15, 0.02, 0.09, 0, -0.395, -0.9, trimMat);  // coaming trim
-    add(0.03, 0.52, 0.04, -0.55, 0.06, -0.9, null, 0.08);  // left pillar
-    add(0.03, 0.52, 0.04, 0.55, 0.06, -0.9, null, -0.08);  // right pillar
-    add(0.92, 0.04, 0.05, 0, 0.45, -0.9);             // top bar
-    add(0.20, 0.10, 0.55, 0, -0.38, -1.3);            // nose hint
+    // Slim + far (z -1.15): at z -0.9 the 0.94 m pillars filled the whole
+    // windscreen. Now thin edge pillars + a low coaming that FRAME the
+    // view instead of blocking it.
+    add(1.28, 0.08, 0.09, 0, -0.44, -1.15);            // dashboard coaming (widened)
+    add(1.28, 0.02, 0.09, 0, -0.395, -1.15, trimMat);  // coaming trim
+    add(1.28, 0.05, 0.10, 0, -0.47, -1.15, glareMat);  // glare shield
+    add(0.028, 0.88, 0.035, -0.57, 0.02, -1.15, null, -0.10); // left A-pillar: foot on coaming, top under rail
+    add(0.028, 0.88, 0.035, 0.57, 0.02, -1.15, null, 0.10);  // right A-pillar (mirror)
+    add(1.16, 0.035, 0.045, 0, 0.44, -1.15);           // header rail (joins pillar tops)
+    add(0.55, 0.05, 0.42, 0, -0.47, -1.35, glareMat);  // cowling lip (low, wide)
     cockpitFrame.visible = false;
     camera.add(cockpitFrame);
     scene.add(camera); // camera children only render if the camera is in the scene
   }
 
+  // Fresh sortie state (Antigravity #1): crash/finish flags, gates, crate
+  // and the message queue must ALL reset, or BACK TO MENU -> FLY again
+  // soft-locks (missions.finished / flight.crashed stay true).
+  function freshState() {
+    flight = A.createFlight();
+    missions = M.createMissions();
+    lastPhase = 'rings';
+    landingFinal = false;
+    crateGroup.visible = false;
+    resetGateVisuals();
+    HUD.clearMessages();
+  }
+
   function startFlying(free) {
     AU.init(); AU.resume();
+    freshState();
     freeFlight = !!free;
     $('menu').classList.add('hidden');
     $('overlay').classList.add('hidden');
@@ -169,14 +224,9 @@
   }
 
   function resetFlight(keepMenu) {
-    flight = A.createFlight();
-    missions = M.createMissions();
+    freshState();
     missions.started = !freeFlight;
     missions.phaseStart = 0;
-    lastPhase = 'rings';
-    landingFinal = false;
-    crateGroup.visible = false;
-    resetGateVisuals();
     $('overlay-menu-btn').classList.add('hidden');
     flying = true;
     paused = false;
@@ -296,6 +346,10 @@
       flight.pos.set(-1180, 260, -880); flight.yaw = 2.36; flight.throttle = 0.6; flight.speed = 50;
       flight.airborne = true; flight.onGround = false;
       setCamMode('chase');
+      // Hero chase: FOV 55, yaw -14 deg / pitch +6 deg applied in
+      // updateCamera; collapse MISSION so it never covers the coast/ring.
+      camera.fov = 55; camera.updateProjectionMatrix();
+      $('missions').classList.add('hidden');
     } else if (SHOT === 'cockpit') {
       // Already lined up on ring 2: yaw atan2(-dx, -dz) toward (620, 85, -260).
       flight.pos.set(430, 88, -150); flight.yaw = -1.05; flight.throttle = 0.6; flight.speed = 50;
@@ -339,22 +393,30 @@
   }
 
   // --- input -----------------------------------------------------------------
+  function togglePause() {
+    if (!flying) return;
+    paused = !paused;
+    if (paused) {
+      $('overlay-title').textContent = 'PAUSED';
+      $('overlay-body').textContent = 'Press P to resume. Back to menu is available below.';
+      $('overlay-btn').textContent = 'RESUME';
+      $('overlay-menu-btn').classList.remove('hidden'); // pause CAN exit to menu
+      $('overlay').classList.remove('hidden');
+    } else {
+      $('overlay').classList.add('hidden');
+      $('overlay-menu-btn').classList.add('hidden');
+    }
+  }
   window.addEventListener('keydown', (e) => {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
     keys[e.key.toLowerCase()] = true;
     AU.init(); AU.resume();
     if (e.key.toLowerCase() === 'c') setCamMode(camMode === 'chase' ? 'cockpit' : 'chase');
     if (e.key.toLowerCase() === 'm') AU.toggleMute();
-    if (e.key === ' ' && flying && !freeFlight && M.missionPhase(missions) === 'drop') dropCrate();
-    if (e.key.toLowerCase() === 'r' && flying) resetFlight();
-    if (e.key.toLowerCase() === 'p' && flying) {
-      paused = !paused;
-      $('overlay-title').textContent = 'PAUSED';
-      $('overlay-body').textContent = 'Press P to resume, R to reset.';
-      $('overlay-btn').textContent = 'RESUME';
-      $('overlay-menu-btn').classList.add('hidden'); // pause is not an end screen
-      $('overlay').classList.toggle('hidden', !paused);
-    }
+    // SPACE / R are dead while paused (Argon P1): no crate drops, no resets.
+    if (e.key === ' ' && flying && !paused && !freeFlight && M.missionPhase(missions) === 'drop') dropCrate();
+    if (e.key.toLowerCase() === 'r' && flying && !paused) resetFlight();
+    if (e.key.toLowerCase() === 'p' && flying) togglePause();
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
   $('btn-fly').addEventListener('click', () => startFlying(false));
@@ -367,6 +429,7 @@
   // fresh medals) is what the player sees next — progression stays visible.
   $('overlay-menu-btn').addEventListener('click', () => {
     flying = false; paused = false;
+    freshState(); // clear crashed/finished flags before the next FLY (D1)
     $('overlay').classList.add('hidden');
     $('hud').classList.add('hidden');
     $('menu').classList.remove('hidden');
@@ -397,7 +460,7 @@
 
   // Shared by the SPACE key and the on-screen DROP button (touch).
   function dropCrate() {
-    if (!flying || freeFlight || M.missionPhase(missions) !== 'drop') return;
+    if (!flying || paused || freeFlight || M.missionPhase(missions) !== 'drop') return;
     if (M.dropCrate(missions, flight)) {
       crateGroup.visible = true;
       HUD.showMessage('CRATE AWAY — WATCH IT FALL', 1800);
@@ -409,7 +472,7 @@
   // Left half of the screen = virtual stick (drag: pitch + roll), right half
   // = throttle slider (drag up: more throttle). A DROP button appears on
   // touch devices (see #touch-drop). All self-written, no library.
-  const touch = { stickId: null, stickOX: 0, stickOY: 0, pitch: 0, roll: 0, thrId: null, thrOY: 0, throttleDelta: 0, brake: false };
+  const touch = { stickId: null, stickOX: 0, stickOY: 0, pitch: 0, roll: 0, rudder: 0, thrId: null, thrOY: 0, throttleDelta: 0, brake: false };
   const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
   if (isTouch) document.body.classList.add('touch');
   renderer.domElement.addEventListener('touchstart', (e) => {
@@ -450,6 +513,23 @@
   touchBtn.addEventListener('touchstart', (e) => { if (touchBtn.dataset.mode === 'brake') { touch.brake = true; e.preventDefault(); } }, { passive: false });
   touchBtn.addEventListener('touchend', () => { touch.brake = false; });
   touchBtn.addEventListener('touchcancel', () => { touch.brake = false; });
+  // Touch bar: CAM / PAUSE / RESET / MUTE + hold-to-steer rudder pedals.
+  $('btn-touch-cam').addEventListener('click', () => { AU.init(); AU.resume(); setCamMode(camMode === 'chase' ? 'cockpit' : 'chase'); });
+  $('btn-touch-pause').addEventListener('click', () => { AU.init(); AU.resume(); if (flying) togglePause(); });
+  $('btn-touch-reset').addEventListener('click', () => { AU.init(); AU.resume(); if (flying && !paused) resetFlight(); });
+  $('btn-touch-mute').addEventListener('click', () => { AU.init(); AU.resume(); AU.toggleMute(); });
+  function bindHold(id, dir) {
+    const el = $(id);
+    const on = (e) => { e.preventDefault(); e.stopPropagation(); AU.init(); AU.resume(); touch.rudder = dir; };
+    const off = (e) => { e.preventDefault(); if (touch.rudder === dir) touch.rudder = 0; };
+    el.addEventListener('touchstart', on, { passive: false });
+    el.addEventListener('touchend', off, { passive: false });
+    el.addEventListener('touchcancel', off, { passive: false });
+    el.addEventListener('mousedown', on);
+    window.addEventListener('mouseup', off);
+  }
+  bindHold('btn-rud-l', -1);
+  bindHold('btn-rud-r', 1);
   function updateTouchButton() {
     if (!isTouch || !flying || freeFlight || missions.finished) { touchBtn.classList.add('hidden'); touch.brake = false; return; }
     const phase = M.missionPhase(missions);
@@ -483,6 +563,7 @@
     // unscaled it moved 0.45/frame — full/habis in ~0.04 s).
     input.pitch += touch.pitch;
     input.roll += touch.roll;
+    input.rudder += touch.rudder;
     input.throttleDelta += touch.throttleDelta * frameDt;
     if (touch.brake) input.brake = true;
   }
@@ -603,12 +684,20 @@
     if (camMode === 'cockpit') {
       // High and forward, looking slightly down over the nose cone: the
       // nose sits at the bottom of the frame, the sky and sea ahead.
-      targetPos = f.pos.clone().addScaledVector(fwd, 2.0).add(new THREE.Vector3(0, 2.4, 0));
-      lookAt = f.pos.clone().addScaledVector(fwd, 120).add(new THREE.Vector3(0, -4, 0));
+      // Frame follows the plane (Antigravity #4): camera up = the plane's
+      // own up vector blended 60% toward world up, and the eye sits above
+      // the cockpit along that same axis — the frame no longer drifts off
+      // the nose when the plane banks.
+      const pUp = new THREE.Vector3(0, 1, 0).applyQuaternion(plane.group.quaternion);
+      cockpitUp.copy(new THREE.Vector3(0, 1, 0)).lerp(pUp, 0.6).normalize();
+      targetPos = f.pos.clone().addScaledVector(fwd, 2.0).addScaledVector(pUp, 2.4);
+      lookAt = f.pos.clone().addScaledVector(fwd, 120).addScaledVector(pUp, -4);
       camPos.copy(targetPos);
     } else {
-      const back = 17, height = 5.5;
-      const orbitYaw = camOrbit.x, orbitPitch = camOrbit.y;
+      const back = 17, height = 5.5 + (SHOT === 'runway' ? 2 : 0);
+      // Cover hero offset (Neon): yaw -14 deg, pitch +6 deg off dead tail.
+      const orbitYaw = camOrbit.x + (SHOT === 'cover' ? -0.244 : 0);
+      const orbitPitch = camOrbit.y + (SHOT === 'cover' ? 0.10 : 0);
       const dir = fwd.clone().applyAxisAngle(up, orbitYaw);
       targetPos = f.pos.clone().addScaledVector(dir, -back)
         .add(new THREE.Vector3(0, height + orbitPitch * 10, 0));
@@ -621,9 +710,10 @@
       else camPos.lerp(targetPos, 1 - Math.exp(-5 * dt));
     }
     camera.position.copy(camPos);
-    camera.up.set(0, 1, 0);
+    if (camMode === 'cockpit') camera.up.copy(cockpitUp); // bank already in up
+    else camera.up.set(0, 1, 0);
     camera.lookAt(lookAt);
-    camera.rotateZ(f.roll * 0.22); // slight roll with the plane, never fights the pilot
+    if (camMode !== 'cockpit') camera.rotateZ(f.roll * 0.22); // slight roll with the plane, never fights the pilot
   }
 
   // Restore every gate to its fresh-sortie look: all rings visible, base
@@ -760,32 +850,29 @@
     frameDt = Math.min(clock.getDelta(), 0.05);
     elapsed += frameDt;
     frameCount++;
-    // FPS fallback (quality tiers, Opus): if the machine struggles, drop
-    // shadows AND pixel ratio once — a blurrier 60 fps beats a crisp 15.
-    if (!fpsChecked) {
+    // Staged tier evaluation (Opus): only while actually flying, never
+    // in the menu, never in deterministic ?shot= mode.
+    if (flying && !SHOT && !params.get('quality') && currentTier !== 'low') {
       fpsAccum += frameDt; fpsFrames++;
-      if (fpsFrames > 240) {
-        fpsChecked = true;
+      if (fpsFrames >= 180) {
         const avgFps = fpsFrames / fpsAccum;
-        if (avgFps < 22 && !shadowsOff) {
-          shadowsOff = true;
-          renderer.shadowMap.enabled = false;
-          renderer.setPixelRatio(1);
-          if (sky.sun) sky.sun.castShadow = false;
-          scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
-          console.log('[arunika] low fps (' + avgFps.toFixed(1) + ') — shadows off, pixelRatio 1');
-        }
+        fpsAccum = 0; fpsFrames = 0;
+        if (avgFps < 25) { applyTier('low'); console.log('[arunika] low fps (' + avgFps.toFixed(1) + ') — tier low'); }
+        else if (avgFps < 42 && currentTier === 'high') { applyTier('med'); console.log('[arunika] fps (' + avgFps.toFixed(1) + ') — tier med'); }
       }
     }
     if (paused) { renderer.render(scene, camera); return; }
     if (flying && !missions.finished) {
       for (let s = 0; s < FFN; s++) stepSim(frameDt);
-      // Crate visuals follow the mission state.
+      // Crate visuals follow the mission state (a missed crate vanishes
+      // instead of freezing mid-air at the old drop point).
       if (missions.crate) {
         crateGroup.visible = true;
         crateGroup.position.set(missions.crate.x, missions.crate.y, missions.crate.z);
         crateGroup.rotation.y += frameDt * 1.5;
         chute.visible = !missions.crateLanded;
+      } else {
+        crateGroup.visible = false;
       }
     } else if (!flying) {
       // Idle on the menu: slow orbit around the parked plane.
@@ -796,12 +883,13 @@
     }
     // Wingtip trails + strobe blink.
     A.updateTrails(plane, plane.trails, frameDt, flying && flight.airborne);
+    A.updateFlame(plane, flying ? flight.throttle : 0, elapsed); // boost flame at full throttle
     const strobeOn = Math.sin(elapsed * 6) > 0.55;
     plane.strobes.forEach((st) => { st.material.opacity = strobeOn ? 1 : 0.12; });
     // Free flight never burns fuel.
     if (freeFlight) flight.fuel = 100;
     T.updateWorld(frameDt, elapsed, flight.pos);
-    updateCamera(frameDt);
+    if (flying) updateCamera(frameDt); // menu orbit must survive (D4)
     updateGateVisuals(elapsed);
     HUD.updateHUD(flight, missions);
     updateTouchButton(); // contextual DROP / BRAKE button on touch devices
@@ -826,6 +914,7 @@
     renderer.render(scene, camera);
   }
 
+  applyTier(currentTier);
   // --- boot ------------------------------------------------------------------
   // Best score + contract board on the menu.
   renderContractBoard();
@@ -836,6 +925,20 @@
   }
   setCamMode(camMode);
   A.applyToMesh(flight, plane);
+  // Small screens: a 140 px ND canvas instead of a 210 px one downscaled
+  // to 120 px (Argon P2: the downscale blurred the BRG/dist readout).
+  function fitMinimap() {
+    const c = $('minimap');
+    if (!c) return;
+    const small = window.innerWidth < 700;
+    c.width = small ? 140 : 210;
+    c.height = small ? 140 : 210;
+  }
+  fitMinimap();
+  window.addEventListener('resize', fitMinimap);
+  // Fill the instanced cloud matrices once before compile so frame 1 is
+  // already correct (clouds are sorted/drifted in updateWorld).
+  T.updateWorld(0, 0, flight.pos);
   renderer.compile(scene, camera); // warm the shader cache before frame 1
   if (SHOT) applyShotPose();
   else if (FREE_PARAM) { /* menu stays; FREE FLIGHT starts from the button */ }

@@ -106,7 +106,7 @@
     if (phase === 'beacons') { const b = nextBeaconTarget(m, f); return b ? { x: b.x, y: T.groundHeight(b.x, b.z) + 45, z: b.z, label: 'BEACON — ' + b.name } : null; }
     if (phase === 'storm') { const g = nextStormTarget(m); return g ? { x: g.x, y: g.y, z: g.z, label: 'STORM GATE ' + (m.stormPassed + 1) + '/4' } : null; }
     if (phase === 'canyon') { const g = nextCanyonTarget(m); return g ? { x: g.x, y: g.y, z: g.z, label: 'CANYON GATE ' + (m.canyonPassed + 1) + '/4' } : null; }
-    if (phase === 'drop') return { x: T.DROP_ZONE.x, y: T.groundHeight(T.DROP_ZONE.x, T.DROP_ZONE.z) + 110, z: T.DROP_ZONE.z, label: 'DROP ZONE — SPACE TO DROP' };
+    if (phase === 'drop') return { x: T.DROP_ZONE.x, y: T.groundHeight(T.DROP_ZONE.x, T.DROP_ZONE.z) + 110, z: T.DROP_ZONE.z, label: 'DROP ZONE — ' + (document.body.classList.contains('touch') ? 'TAP DROP' : 'SPACE TO DROP') };
     if (phase === 'volcano') { const g = nextVolcanoTarget(m); return g ? { x: g.x, y: g.y, z: g.z, label: 'SURVEY GATE ' + (m.volcanoPassed + 1) + '/3' } : null; }
     return { x: T.RUNWAY.x, y: T.RUNWAY.y + 14, z: T.RUNWAY.z, label: 'LAND — RUNWAY 09' };
   }
@@ -128,6 +128,18 @@
     m.time += dt;
     m.phaseTime = m.time - m.phaseStart;
     const phase = missionPhase(m);
+
+    // Refuel ring: claimable in ANY phase until taken (Argon P1 — it used
+    // to expire the moment gate 4/4 flipped the phase to 'drop').
+    if (!m.refuelTaken) {
+      const r = T.REFUEL_RING;
+      if (Math.hypot(f.pos.x - r.x, f.pos.y - r.y, f.pos.z - r.z) < 22) {
+        m.refuelTaken = true;
+        if (f) f.fuel = Math.min(100, f.fuel + 25);
+        m.score += 50;
+        evs.push('refuel');
+      }
+    }
 
     if (phase === 'rings') {
       const ring = nextRingTarget(m);
@@ -179,16 +191,6 @@
           if (m.canyonPassed === T.CANYON_GATES.length) { evs.push('canyonDone'); evs.push('medal:' + awardPhase(m, 'canyon', f)); }
         }
       }
-      // Refuel ring on the racing line: +25% fuel once, no aiming needed.
-      if (!m.refuelTaken) {
-        const r = T.REFUEL_RING;
-        if (Math.hypot(f.pos.x - r.x, f.pos.y - r.y, f.pos.z - r.z) < 22) {
-          m.refuelTaken = true;
-          if (f) f.fuel = Math.min(100, f.fuel + 25);
-          m.score += 50;
-          evs.push('refuel');
-        }
-      }
     } else if (phase === 'drop') {
       // The crate falls on its own once dropped (handled by main.js via m.crate).
       if (m.crate && !m.crateLanded) {
@@ -216,6 +218,7 @@
             m.dropResult = { dist: Math.round(dist), score: acc, medal };
             m.dropDone = true;
             evs.push('dropLanded');
+            evs.push('medal:' + medal);
           }
         }
       }
@@ -289,7 +292,7 @@
       row('ISLAND HOP', m.beaconsVisited.every(Boolean), ph === 'beacons', 'teal', m.beaconsVisited.filter(Boolean).length + '/3'),
       row('STORM RUN', m.stormPassed === T.STORM_GATES.length, ph === 'storm', 'blue', m.stormPassed + '/4'),
       row('CANYON RUN', m.canyonPassed === T.CANYON_GATES.length, ph === 'canyon', 'violet', m.canyonPassed + '/4'),
-      row('SUPPLY DROP', m.dropDone, ph === 'drop', 'orange', m.dropDone && m.dropResult ? m.dropResult.dist + 'm off' : ph === 'drop' ? 'SPACE to drop' : ''),
+      row('SUPPLY DROP', m.dropDone, ph === 'drop', 'orange', m.dropDone && m.dropResult ? m.dropResult.dist + 'm off' : ph === 'drop' ? (document.body.classList.contains('touch') ? 'TAP DROP' : 'SPACE to drop') : ''),
       row('VOLCANO SURVEY', m.volcanoPassed === T.VOLCANO_GATES.length, ph === 'volcano', 'red', m.volcanoPassed + '/3'),
       row('LANDING', m.landed, ph === 'landing', 'white', ''),
     ];

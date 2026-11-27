@@ -8,12 +8,31 @@
   const $ = (id) => document.getElementById(id);
   let msgTimer = null;
   let bannerTimer = null;
-
+  // Queued messages: each one gets its full display time (Argon P2 — the
+  // last-gate message used to be overwritten by PHASE MEDAL in the same frame).
+  const msgQueue = [];
+  let msgBusy = false;
   function showMessage(text, ms) {
+    msgQueue.push({ text, ms: ms || 2200 });
+    if (!msgBusy) nextMessage();
+  }
+  function nextMessage() {
+    const item = msgQueue.shift();
     const el = $('message');
-    el.textContent = text;
+    if (!item) { msgBusy = false; el.textContent = ''; return; }
+    msgBusy = true;
+    el.textContent = item.text;
     clearTimeout(msgTimer);
-    msgTimer = setTimeout(() => { el.textContent = ''; }, ms || 2200);
+    msgTimer = setTimeout(nextMessage, item.ms);
+  }
+  function clearMessages() {
+    // Antigravity saran b: stale queued messages must not survive a reset
+    // or a return to the menu (old "GOLD ..." text would replay next sortie).
+    msgQueue.length = 0;
+    msgBusy = false;
+    clearTimeout(msgTimer);
+    const el = $('message');
+    if (el) el.textContent = '';
   }
   function showWarn(text) { $('warn').textContent = text; }
   function clearWarn() { $('warn').textContent = ''; }
@@ -33,6 +52,79 @@
     el.classList.remove('hidden');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
+
+  // Tactical HUD (Bos add-on, fighter style, compact): pitch ladder +
+  // heading tape on a transparent overlay canvas, cockpit mode only.
+  // Amber/gold to match the existing HUD (not the reference's green).
+  let tacCv = null;
+  function getTacCv() {
+    if (tacCv) return tacCv;
+    tacCv = document.createElement('canvas');
+    tacCv.id = 'tac-hud';
+    tacCv.width = 440; tacCv.height = 300;
+    tacCv.style.cssText = 'position:fixed;left:50%;top:44%;transform:translate(-50%,-50%);z-index:5;pointer-events:none;display:none';
+    const hud = $('hud');
+    if (hud) hud.appendChild(tacCv);
+    return tacCv;
+  }
+  function drawTacHud(f) {
+    const c = getTacCv();
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height, cx = W / 2, cy = H / 2;
+    ctx.clearRect(0, 0, W, H);
+    const k = 4; // px per degree of pitch
+    const pitchDeg = f.pitch * 180 / Math.PI;
+    ctx.save();
+    ctx.translate(cx, cy);
+    // Camera already banks 0.6x with the plane (cockpitUp blend), so the
+    // aircraft-fixed ladder shows the remaining 0.4x bank on screen.
+    ctx.rotate(f.roll * 0.4);
+    ctx.strokeStyle = 'rgba(255,190,80,0.85)';
+    ctx.fillStyle = '#ffd97a';
+    ctx.lineWidth = 2;
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    // Pitch ladder, rungs every 10 deg (-30..+30): the rung for the current
+    // pitch sits at centre; the horizon rung drops as the nose rises.
+    for (let P = -30; P <= 30; P += 10) {
+      const y = (pitchDeg - P) * k;
+      if (y < -110 || y > 110) continue;
+      const wide = P % 20 === 0;
+      const w = wide ? 110 : 64;
+      ctx.beginPath();
+      if (P < 0) ctx.setLineDash([6, 5]); // below-horizon rungs dashed
+      ctx.moveTo(-w / 2, y); ctx.lineTo(w / 2, y); ctx.stroke();
+      ctx.setLineDash([]);
+      if (wide && P !== 0) {
+        ctx.fillText(String(Math.abs(P)), -w / 2 - 16, y + 4);
+        ctx.fillText(String(Math.abs(P)), w / 2 + 16, y + 4);
+      }
+    }
+    // Waterline marker: fixed centre circle + cross.
+    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(-9, 0); ctx.moveTo(9, 0); ctx.lineTo(16, 0); ctx.stroke();
+    ctx.restore();
+    // Heading tape along the top: ticks every 10 deg, labels every 30 deg.
+    const hdg = headingDeg(f.yaw);
+    const pxPerDeg = 3.2, top = 26;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,190,80,0.85)'; ctx.fillStyle = '#ffd97a'; ctx.lineWidth = 2;
+    ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center';
+    ctx.beginPath(); ctx.moveTo(cx - 150, top + 16); ctx.lineTo(cx + 150, top + 16); ctx.stroke();
+    const h0 = Math.floor((hdg - 40) / 10) * 10;
+    for (let h = h0; h <= hdg + 40; h += 10) {
+      const hn = ((h % 360) + 360) % 360;
+      const x = cx + (h - hdg) * pxPerDeg;
+      const major = hn % 30 === 0;
+      ctx.beginPath(); ctx.moveTo(x, top + 16); ctx.lineTo(x, top + (major ? 4 : 10)); ctx.stroke();
+      if (major) {
+        const lbl = hn === 0 ? 'N' : hn === 90 ? 'E' : hn === 180 ? 'S' : hn === 270 ? 'W' : String(hn).padStart(3, '0');
+        ctx.fillText(lbl, x, top - 2);
+      }
+    }
+    ctx.beginPath(); ctx.moveTo(cx, top + 22); ctx.lineTo(cx - 5, top + 16); ctx.lineTo(cx + 5, top + 16); ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
 
   function headingDeg(yaw) {
@@ -126,11 +218,32 @@
     ctx.fillRect((T.RUNWAY.x - T.RUNWAY.len / 2 - f.pos.x) * S, (T.RUNWAY.z - f.pos.z) * S - 2, T.RUNWAY.len * S, 4);
     ctx.strokeStyle = '#ff7a2c'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc((T.DROP_ZONE.x - f.pos.x) * S, (T.DROP_ZONE.z - f.pos.z) * S, 6, 0, Math.PI * 2); ctx.stroke();
+    // Green refuel ring (Argon P1: it never appeared on the ND at all).
+    if (!m.refuelTaken) {
+      ctx.strokeStyle = '#37d67a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc((T.REFUEL_RING.x - f.pos.x) * S, (T.REFUEL_RING.z - f.pos.z) * S, 7, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#37d67a'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('REFUEL', (T.REFUEL_RING.x - f.pos.x) * S, (T.REFUEL_RING.z - f.pos.z) * S + 16);
+    }
     // Remaining route: faint polyline through every objective still ahead.
     const route = [];
     const M = window.ARUNIKA.missions;
     T.RING_COURSE.forEach((r, i) => { if (i >= m.ringsPassed) route.push([r.x, r.z]); });
-    T.BEACONS.forEach((b, i) => { if (!m.beaconsVisited[i]) route.push([b.x, b.z]); });
+    // Beacons in nearest-first order (same order the autopilot flies).
+    {
+      let bx = f.pos.x, bz = f.pos.z;
+      const left = T.BEACONS.map((b, i) => ({ b, i })).filter((o) => !m.beaconsVisited[o.i]);
+      while (left.length) {
+        let bi = 0, bd = Infinity;
+        left.forEach((o, k) => {
+          const d = Math.hypot(o.b.x - bx, o.b.z - bz);
+          if (d < bd) { bd = d; bi = k; }
+        });
+        const o = left.splice(bi, 1)[0];
+        route.push([o.b.x, o.b.z]);
+        bx = o.b.x; bz = o.b.z;
+      }
+    }
     T.STORM_GATES.forEach((g, i) => { if (i >= m.stormPassed) route.push([g.x, g.z]); });
     T.CANYON_GATES.forEach((g, i) => { if (i >= m.canyonPassed) route.push([g.x, g.z]); });
     if (!m.dropDone) route.push([T.DROP_ZONE.x, T.DROP_ZONE.z]);
@@ -182,8 +295,15 @@
       // Readout: waypoint, bearing, distance.
       const dist = Math.round(Math.hypot(tgt.x - f.pos.x, tgt.z - f.pos.z));
       const brg = Math.round(((Math.atan2(tgt.x - f.pos.x, -(tgt.z - f.pos.z)) * 180 / Math.PI) + 360) % 360);
-      ctx.fillStyle = '#eaf4ff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText((tgt.label || 'TARGET') + ' · ' + dist + 'm · BRG ' + String(brg).padStart(3, '0') + '°', cx, h - 6);
+      ctx.fillStyle = '#eaf4ff'; ctx.textAlign = 'center';
+      if (w < 200) {
+        // 140px mobile ND: short readout, no label (saran b).
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillText(dist + 'm · BRG ' + String(brg).padStart(3, '0') + '°', cx, h - 6);
+      } else {
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText((tgt.label || 'TARGET') + ' · ' + dist + 'm · BRG ' + String(brg).padStart(3, '0') + '°', cx, h - 6);
+      }
     }
     // Aircraft symbol: fixed triangle pointing up (heading-up map).
     ctx.fillStyle = '#fff';
@@ -216,28 +336,29 @@
     const frac = Math.max(0, Math.min(1, value / max));
     const na = Math.PI * 0.75 + frac * Math.PI * 1.5;
     ctx.strokeStyle = '#ffbe50'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(na) * (r - 16), cy + Math.sin(na) * (r - 16)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(na) * (r - 22), cy + Math.sin(na) * (r - 22)); ctx.stroke();
     ctx.fillStyle = '#ffbe50';
     ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#eaf4ff'; ctx.font = 'bold 13px sans-serif';
     ctx.fillText(unit || '', cx, cy + r - 14);
   }
 
-  // Compass strip: 5 cells of exactly 6 chars (mark padded to 3 + 3
-  // spaces), so one 30° cell is always 90 px wide and the strip can slide
-  // smoothly (QA P2: the old version snapped to the nearest 30°).
-  // Returns { text, shift } — shift is the px offset that puts the exact
-  // heading under the fixed centre needle.
+  // Compass strip (Argon P0 fix): 5 cells, each a centred 57.6 px span
+  // (one 30 deg cell), so the mark under the centre needle is ALWAYS the
+  // true heading. The old proportional-font version was 30-50 deg off.
+  // Returns { html, frac } — the caller shifts by (halfWidth - 144 - frac*57.6).
+  const COMPASS_CELL = 57.6;
   function compassStrip(deg) {
     const marks = ['N', '030', '060', 'E', '120', '150', 'S', '210', '240', 'W', '300', '330'];
     const base = Math.floor(deg / 30) * 30;
     const frac = (((deg % 30) + 30) % 30) / 30;
-    let out = '';
+    let html = '';
     for (let i = -2; i <= 2; i++) {
       const d = (((base + i * 30) % 360) + 360) % 360;
-      out += (marks[d / 30] || String(d).padStart(3, '0')).padEnd(3, ' ') + '   ';
+      const mark = marks[d / 30] || String(d).padStart(3, '0');
+      html += '<span class="cs-cell">' + mark + '</span>';
     }
-    return { text: out, shift: -30 - frac * 90 };
+    return { html, frac };
   }
 
   // Off-screen target arrow: a chevron pinned to the viewport edge, rotated
@@ -295,15 +416,21 @@
         }
         return false;
       };
-      if (inPanel(lx, ly)) {
+      // Clamp FIRST (24 px margin), then test the label's real position
+      // against the panels (Argon P1: the old check tested the diamond
+      // before the offset+clamp, so the text still landed on ATTITUDE).
+      const cx2 = Math.max(110, Math.min(W - 110, lx));
+      const cy2 = Math.max(44, Math.min(H - 34, ly + (onScreen ? 16 : 24)));
+      // #target-dist is left-aligned (no transform), so test the label's
+      // whole ~130 px span, not just its anchor: the anchor can sit 7 px
+      // outside the ND panel while the text still spills across its
+      // caption (cockpit shot, round 3).
+      const labelHitsPanel = inPanel(cx2, cy2) || inPanel(cx2 + 65, cy2) || inPanel(cx2 + 130, cy2) || inPanel(cx2 + 65, cy2 + 12);
+      if (inPanel(lx, ly) || labelHitsPanel) {
         distEl.classList.add('hidden');
       } else {
         distEl.classList.remove('hidden');
         distEl.textContent = (target.label || '') + (dist ? ' · ' + dist : '');
-        // Clamp inside the viewport so the label never clips off the screen
-        // edge (the city shot had "CANYON GATE 1/4" cut off at the left).
-        const cx2 = Math.max(110, Math.min(W - 110, lx));
-        const cy2 = Math.max(44, Math.min(H - 34, ly + (onScreen ? 16 : 24)));
         distEl.style.left = cx2 + 'px';
         distEl.style.top = cy2 + 'px';
       }
@@ -331,9 +458,13 @@
       if (!m.started) { phaseEl.textContent = '—'; goldEl.textContent = ''; }
       else {
         phaseEl.textContent = window.ARUNIKA.missions.formatTime(m.phaseTime);
-        const cuts = window.ARUNIKA.missions.medalCuts &&
-          window.ARUNIKA.missions.medalCuts[window.ARUNIKA.missions.missionPhase(m)];
-        goldEl.textContent = cuts ? 'GOLD ' + cuts[0] + 's · SILVER ' + cuts[1] + 's' : '';
+        const phNow = window.ARUNIKA.missions.missionPhase(m);
+        if (phNow === 'drop') {
+          goldEl.textContent = 'GOLD <12m · SILVER <25m';
+        } else {
+          const cuts = window.ARUNIKA.missions.medalCuts && window.ARUNIKA.missions.medalCuts[phNow];
+          goldEl.textContent = cuts ? 'GOLD ' + cuts[0] + 's · SILVER ' + cuts[1] + 's' : '';
+        }
       }
     }
     // Steady sea breeze from the flight model (m/s -> kt, arrow = where it blows to).
@@ -351,14 +482,19 @@
     $('hud-dmg').textContent = Math.round(f.damage) + '%';
     $('dmg-fill').style.width = f.damage + '%';
     const cs = compassStrip(hdg);
-    $('compass-strip').textContent = cs.text;
-    $('compass-strip').style.marginLeft = cs.shift + 'px';
+    const csEl = $('compass-strip');
+    csEl.innerHTML = cs.html;
+    const compW = $('compass') ? $('compass').clientWidth : 300;
+    csEl.style.marginLeft = (compW / 2 - 2.5 * COMPASS_CELL - cs.frac * COMPASS_CELL) + 'px';
     drawHorizon(f);
     drawMinimap(f, m);
     // Cockpit gauges: 7 instruments (airspeed, altitude, heading, RPM,
     // fuel, score, G load) — the glass dashboard. Altitude is AGL here
     // too; RPM reads ×100 (0..30) so the dial numbers never collide.
-    if (!$('cockpit').classList.contains('hidden')) {
+    const cockpitOn = !$('cockpit').classList.contains('hidden');
+    if (cockpitOn) {
+      getTacCv().style.display = 'block';
+      drawTacHud(f);
       drawGauge('gauge-speed', knots, 180, 6, 'kt');
       drawGauge('gauge-alt', alt, 600, 6, 'm');
       drawGauge('gauge-hdg', hdg, 360, 6, 'deg');
@@ -368,8 +504,10 @@
       const gLoad = Math.min(3, 1 / Math.cos(Math.min(1.2, Math.abs(f.roll))));
       $('cockpit-g').textContent = gLoad.toFixed(1) + ' G';
     }
+    if (!cockpitOn && tacCv) tacCv.style.display = 'none';
     // Warnings.
     if (f.crashed) showWarn('CRASHED');
+    else if (f.airborne && alt < 30 && f.vspeed < -2) showWarn('⚠ PULL UP — TERRAIN'); // GPWS feel (Bos add-on)
     else if (f.fuel <= 0 && f.airborne) showWarn('FUEL EMPTY — GLIDING');
     else if (f.fuel < 15) showWarn('LOW FUEL');
     else if (f.speed < 19 && f.airborne) showWarn('STALL — NOSE DOWN, FULL THROTTLE');
@@ -384,5 +522,5 @@
     return { knots, alt, hdg };
   }
 
-  window.ARUNIKA.hud = { updateHUD, showMessage, showWarn, showPhaseBanner, updateTargetArrow, headingDeg };
+  window.ARUNIKA.hud = { updateHUD, showMessage, showWarn, showPhaseBanner, updateTargetArrow, headingDeg, clearMessages };
 })();
